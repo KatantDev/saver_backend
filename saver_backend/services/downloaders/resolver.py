@@ -607,11 +607,13 @@ class VKVideoDetector(Detector):
 @register_detector()
 class VKAPIDetector(Detector):
     """
-    Unified detector for VK Wall posts and Photos.
+    Unified detector for VK Wall posts, Photos and music tracks.
 
     Matches:
     - vk.com/wall-123_456 -> type='wall'
     - vk.com/photo-123_456 -> type='photo'
+    - vk.ru/audio9450_456239069_812e61ea15e67f870b -> type='audio'
+      (the last part is the access key of the track, it may be absent)
     """
 
     SOURCE = SourceEnum.VK_API_YDL
@@ -627,6 +629,7 @@ class VKAPIDetector(Detector):
     REGEX: ClassVar[dict[str, re.Pattern[str]]] = {
         "wall": re.compile(r"^/wall(?P<code>-?\d+_\d+)"),
         "photo": re.compile(r"^/photo(?P<code>-?\d+_\d+)"),
+        "audio": re.compile(r"^/audio(?P<code>-?\d+_\d+(?:_[0-9a-f]+)?)/?$"),
     }
 
     # A photo opened over a page: vk.com/feed?z=photo-1_2%2Falbum-1_0

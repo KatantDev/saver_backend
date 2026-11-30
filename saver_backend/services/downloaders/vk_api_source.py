@@ -27,11 +27,12 @@ from saver_backend.settings import settings
 
 class VKAPIController(YtDlpController):
     """
-    Unified controller for VK Wall posts and Photos via VK API (using vkbottle).
+    Unified controller for VK Wall posts, Photos and tracks via VK API (using vkbottle).
 
     Handles:
     - vk.com/wall-XXXX_YYYY (Posts with mixed content)
     - vk.com/photo-XXXX_YYYY (Direct photos)
+    - vk.com/audioXXXX_YYYY[_KEY] (A music track, sent as an mp3)
     """
 
     SOURCE: ClassVar[SourceEnum] = SourceEnum.VK_API_YDL
@@ -376,8 +377,67 @@ class VKAPIController(YtDlpController):
             message_id=self._message_id,
         )
 
+    async def _get_audio_from_api(self, code: str) -> dict[str, Any] | None:
+        """
+        A track by its id through audio.getById.
+
+        The method is not in the public VK API schema, so vkbottle has no
+        typed wrapper for it; the bot's token is a user token and VK answers.
+
+        :param code: owner_track or owner_track_accesskey from the link.
+        :return: The track as VK gives it, None when VK gives nothing.
+        """
+        try:
+            response = await self._api.request("audio.getById", {"audios": code})
+        except VKAPIError as e:
+            logging.error(
+                "VK API Error (audio.getById): code=%s, msg=%s",
+                e.code,
+                e.error_msg,
+            )
+            return None
+        except Exception as e:
+            logging.exception("Failed to fetch VK API (audio.getById): %s", e)
+            return None
+        items = response.get("response") or []
+        return items[0] if items else None
+
+    async def _handle_audio(self, code: str) -> None:
+        """
+        Send a music track from a direct link.
+
+        28 refusals from 21 users on prod on 21-30.11: the bot took
+        vk.ru/audio... links for an unsupported site.
+
+        :param code: owner_track or owner_track_accesskey from the link.
+        """
+        track = await self._get_audio_from_api(code)
+        # No link to the file: deleted, closed by the owner or by the
+        # rights holder in the bot's region
+        audio_dto = (
+            AudioDTO.from_vk_api(audio_data=track, resolution_url=self._resolution.url)
+            if track
+            else None
+        )
+        if not audio_dto:
+            logging.info("VK track %s not available: %s", code, bool(track))
+            await self.delete_processing_message()
+            await self._telegram_bot_controller.send_content_not_found_error(
+                telegram_id=self._telegram_id,
+            )
+            return
+
+        self._process_percent(86)
+        message = await self._telegram_bot_controller.send_finish_downloading_audio(
+            audio=audio_dto,
+            telegram_id=self._telegram_id,
+            message_id=self._message_id,
+        )
+        if message is None:
+            await self._send_error_message()
+
     async def download_video(self) -> None:
-        """Main entry point: Routes to Wall or Photo logic based on metadata."""
+        """Main entry point: Routes to Wall, Photo or Audio logic based on metadata."""
         code = self._resolution.metadata.get("code")
         meta_type = self._resolution.metadata.get("type")
         if not code:
@@ -388,6 +448,8 @@ class VKAPIController(YtDlpController):
 
         if meta_type == "photo":
             await self._handle_single_photo(code)
+        elif meta_type == "audio":
+            await self._handle_audio(code)
         else:
             # Default to wall post (type="wall")
             await self._handle_wall_post(code)
