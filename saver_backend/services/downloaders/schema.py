@@ -841,14 +841,18 @@ class AudioDTO(BaseContentDTO):
             # URL может отсутствовать из-за ограничений правообладателя
             return None
 
-        artist = audio_data.get("artist", "Unknown")
-        title = audio_data.get("title", "Track")
+        artist = audio_data.get("artist") or "Unknown"
+        title = audio_data.get("title") or "Track"
         full_title = f"{artist} - {title}"
 
         return cls(
             media_url=audio_url,
             url=resolution_url,
             title=full_title,
+            # Telegram shows these as the performer and the track name;
+            # without them the player said «Unknown»
+            artist=artist,
+            track=title,
             duration=audio_data.get("duration"),
             source_id=source_id,
         )
