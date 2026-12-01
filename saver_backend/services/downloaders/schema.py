@@ -112,8 +112,10 @@ def caption_description(description: str | None) -> str:
     text = (description or "").strip()
     if not text:
         return ""
-    # Cut first, then escape: Telegram counts the limit on the shown text
-    return f"<blockquote expandable>{html_text(caption_title(text))}</blockquote>\n"
+    # Cut first, then escape: Telegram counts the limit on the shown text.
+    # The leading line break leaves an empty line under the link, so the
+    # quote does not stick to it (Bulat 01.12)
+    return f"\n<blockquote expandable>{html_text(caption_title(text))}</blockquote>\n"
 
 
 def html_text(text: str | None) -> str:
