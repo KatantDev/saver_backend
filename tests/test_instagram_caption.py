@@ -58,7 +58,10 @@ def test_instagram_caption_has_the_post_text() -> None:
 
     caption = video.title_html
 
-    assert caption.startswith(REEL.replace("&", "&amp;") + "\n")
+    # An empty line between the link and the text (Bulat 01.12)
+    assert caption.startswith(
+        REEL.replace("&", "&amp;") + "\n\n<blockquote expandable>"
+    )
     assert "<blockquote expandable>Pasta with tomatoes." in caption
     assert "tomatoes &amp; basil &lt;3</blockquote>" in caption
     assert "Video by" not in caption
