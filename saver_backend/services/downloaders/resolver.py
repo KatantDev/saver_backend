@@ -51,6 +51,9 @@ from saver_backend.services.downloaders.seekinai_source import (
     KuaishouController,
     KwaiController,
 )
+from saver_backend.services.downloaders.soundcloud_ydl_source import (
+    SoundCloudYdlController,
+)
 from saver_backend.services.downloaders.tiktok_api_source import TikTokAPIController
 from saver_backend.services.downloaders.vk_api_source import (
     VKAPIController,
@@ -962,6 +965,64 @@ class GenericYdlDetector(Detector):
             url=f"https://www.snapchat.com/@snapchat/spotlight/{code}",
             metadata={"type": "snapchat_spotlight", "code": code},
         )
+
+
+@register_detector()
+class SoundCloudDetector(Detector):
+    """
+    A SoundCloud track: soundcloud.com/<artist>/<track>.
+
+    The share button's short link on.soundcloud.com/<code> is followed first
+    (link_unwrap). A profile, a playlist (/sets/) or a page of the site is not
+    one track.
+    """
+
+    SOURCE = SourceEnum.SOUNDCLOUD_YDL
+    CONTROLLER = SoundCloudYdlController
+    HOSTS = ("soundcloud.com", "www.soundcloud.com", "m.soundcloud.com")
+    REGEX: ClassVar[dict[str, re.Pattern[str]]] = {
+        "track": re.compile(r"^/(?P<artist>[\w-]+)/(?P<code>[\w-]+)/?$"),
+    }
+    _NOT_ARTISTS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "discover",
+            "search",
+            "stream",
+            "charts",
+            "you",
+            "settings",
+            "upload",
+            "pages",
+        },
+    )
+    _NOT_TRACKS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "sets",
+            "tracks",
+            "likes",
+            "reposts",
+            "albums",
+            "popular-tracks",
+            "followers",
+            "following",
+            "comments",
+            "spotlight",
+            "toptracks",
+        },
+    )
+
+    def match(self, url: str) -> Optional[Resolution]:
+        """Check if the url is one SoundCloud track."""
+        if not self._host_in(url, *self.HOSTS):
+            return None
+        resolution = self._match_regex(url)
+        if resolution is None:
+            return None
+        artist = str(resolution.metadata.get("artist", "")).lower()
+        code = str(resolution.metadata.get("code", "")).lower()
+        if artist in self._NOT_ARTISTS or code in self._NOT_TRACKS:
+            return None
+        return resolution
 
 
 @register_detector()

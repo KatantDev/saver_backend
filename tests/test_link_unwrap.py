@@ -36,6 +36,10 @@ GOOGLE_RESULT = (
         (f"смотри {R2BE}", R2BE),
         (GOOGLE_RESULT, GOOGLE_RESULT),
         ("https://snapchat.com/t/vBSSAK04", "https://snapchat.com/t/vBSSAK04"),
+        (
+            "https://on.soundcloud.com/YICJVaoTTUeAwZYnH4",
+            "https://on.soundcloud.com/YICJVaoTTUeAwZYnH4",
+        ),
         ("https://www.instagram.com/reel/DgaLHCcNdvB/", None),
         ("https://www.instagram.com/s/aGlnaGxpZ2h0OjE4MDY1", None),
         ("https://yandex.ru/search/?text=video", None),

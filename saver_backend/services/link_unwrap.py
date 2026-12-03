@@ -46,6 +46,10 @@ SNAPCHAT_SHORT_RE = re.compile(
     r"^https?://(?:www\.)?snapchat\.com(?::443)?/t/[A-Za-z0-9_-]+",
     re.IGNORECASE,
 )
+# The share button of SoundCloud: on.soundcloud.com/<code>
+ON_SOUNDCLOUD_RE = re.compile(
+    r"^https?://on\.soundcloud\.com/[A-Za-z0-9]+", re.IGNORECASE
+)
 # A Google search result: google.com/url?q=<link> or ?url=<link>
 GOOGLE_URL_RE = re.compile(
     r"^https?://(?:www\.)?google\.[a-z.]+/url\?\S+",
@@ -84,6 +88,7 @@ def wrapped_link(text: str) -> str | None:
             R2BE_RE,
             GOOGLE_URL_RE,
             SNAPCHAT_SHORT_RE,
+            ON_SOUNDCLOUD_RE,
         )
     ):
         return url
@@ -231,6 +236,8 @@ async def unwrap(url: str) -> str | None:
         target = await _redirect_target(url, R2BE_RE)
     elif SNAPCHAT_SHORT_RE.match(url):
         target = await _redirect_target(url, SNAPCHAT_SHORT_RE)
+    elif ON_SOUNDCLOUD_RE.match(url):
+        target = await _redirect_target(url, ON_SOUNDCLOUD_RE)
     elif GOOGLE_URL_RE.match(url):
         target = _google_result_target(url)
     else:
