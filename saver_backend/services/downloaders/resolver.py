@@ -1038,7 +1038,8 @@ class FacebookDetector(Detector):
         "fb.watch",
     )
     REGEX: ClassVar[dict[str, re.Pattern[str]]] = {
-        "videos": re.compile(r"^/(?:[^/]+)/videos/(?P<code>\d+)/?$"),
+        # /<page>/videos/<id>/ and /<page>/videos/<title>/<id>/
+        "videos": re.compile(r"^/(?:[^/]+)/videos/(?:[^/]+/)?(?P<code>\d+)/?$"),
         "reel": re.compile(r"^/reel/(?P<code>\d+)/?$"),
         # share/v is a video, share/r a reel
         "share": re.compile(r"^/share/[vr]/(?P<code>[^/]+)/?$"),
