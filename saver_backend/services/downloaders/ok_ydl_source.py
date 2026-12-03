@@ -1,7 +1,10 @@
 import asyncio
+import html
 import logging
+import re
 from typing import Any, ClassVar
 
+import httpx
 from yt_dlp.utils import DownloadError
 
 from saver_backend.entities.enums import ProxyType, SourceEnum
@@ -20,6 +23,23 @@ OK_GONE_HINTS = (
 )
 PLAYER_ATTEMPTS = 5
 PLAYER_RETRY_PAUSE = 1.0
+# Instead of the player ok.ru shows a stub for a deleted video and for one
+# closed to the country of the address. yt-dlp only says «Unable to extract
+# player», the bot asked 5 times and answered «error, we were told» (prod
+# 26.11-03.12: 13 of 16 such failures). A page of a live video never has it
+# (52 pages through every route on prod, 03.12), while the transient page
+# without the player has none either.
+STUB_RE = re.compile(r'class="stub-empty_t"[^>]*>([^<]+)<')
+STUB_GONE_HINTS = ("не найдено", "not found", "заблокировано", "blocked", "удалено")
+STUB_REGION_HINTS = ("для региона", "your region", "in your country")
+STUB_TIMEOUT = 10
+STUB_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        " (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+    ),
+    "Accept-Language": "ru",
+}
 
 # Plain https files of ok.ru: yt-dlp gives them a name and no size of the frame.
 # About every fifth answer has only these and no streams, and the bot said
@@ -34,6 +54,41 @@ PLAIN_FILE_HEIGHTS = {
     "quad": 1440,
     "ultra": 2160,
 }
+
+
+async def ok_stub(url: str, proxy: str | None) -> str | None:
+    """
+    The text ok.ru shows instead of the player, lower-cased.
+
+    :param url: The video page.
+    :param proxy: The proxy the video was asked through.
+    :return: The text, or None when the page has the player or did not load.
+    """
+    try:
+        async with httpx.AsyncClient(
+            proxy=proxy or None,
+            timeout=STUB_TIMEOUT,
+            follow_redirects=True,
+            headers=STUB_HEADERS,
+        ) as client:
+            response = await client.get(url)
+    except httpx.HTTPError as e:
+        logging.info("ok.ru page not read for the stub: %s (%s)", url, e)
+        return None
+    return stub_text(response.text)
+
+
+def stub_text(page: str) -> str | None:
+    """
+    The stub text of an ok.ru page, lower-cased, with plain spaces.
+
+    :param page: The page.
+    :return: The text, or None when there is no stub.
+    """
+    match = STUB_RE.search(page)
+    if not match:
+        return None
+    return " ".join(html.unescape(match.group(1)).split()).lower()
 
 
 class OkYdlController(YtDlpController):
@@ -85,12 +140,30 @@ class OkYdlController(YtDlpController):
             except DownloadError as e:
                 if any(hint in str(e).lower() for hint in OK_GONE_HINTS):
                     logging.info("ok.ru video is blocked or gone: %s (%s)", url, e)
-                    await self.delete_processing_message()
-                    await self._telegram_bot_controller.send_content_not_found_error(
-                        telegram_id=self._telegram_id,
-                    )
+                    await self._say_gone("not_found")
                     return None
-                if PLAYER_ERROR not in str(e) or attempt == PLAYER_ATTEMPTS:
+                if PLAYER_ERROR not in str(e):
+                    raise
+                stub = await ok_stub(url, self._proxy)
+                if stub and any(hint in stub for hint in STUB_REGION_HINTS):
+                    if self._proxy and attempt < PLAYER_ATTEMPTS:
+                        # Closed to Russia, the country of these proxies:
+                        # 4820784974438 opened from the server (03.12)
+                        logging.info(
+                            "ok.ru video closed to the proxy's country, "
+                            "asking from the server: %s",
+                            url,
+                        )
+                        self._switch_to_direct()
+                        continue
+                    logging.info("ok.ru video closed to the region: %s", url)
+                    await self._say_gone("region_blocked")
+                    return None
+                if stub and any(hint in stub for hint in STUB_GONE_HINTS):
+                    logging.info("ok.ru video deleted: %s (%s)", url, stub)
+                    await self._say_gone("not_found")
+                    return None
+                if attempt == PLAYER_ATTEMPTS:
                     raise
                 logging.warning(
                     "[%s] no player in the page of %s, attempt %s of %s",
@@ -102,3 +175,15 @@ class OkYdlController(YtDlpController):
                 self._switch_proxy_for_retry()
                 await asyncio.sleep(PLAYER_RETRY_PAUSE)
         return None
+
+    async def _say_gone(self, reason: str) -> None:
+        """
+        Tell the user the video cannot be had, instead of the general error.
+
+        :param reason: Why, for the failure journal.
+        """
+        await self.delete_processing_message()
+        await self._telegram_bot_controller.send_content_not_found_error(
+            telegram_id=self._telegram_id,
+            reason=reason,
+        )
