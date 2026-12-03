@@ -102,6 +102,13 @@ PLAIN_UNAVAILABLE_RE = re.compile(r"this video is not available\s*$", re.IGNOREC
 # request down until it times out («Read timed out» after 10 retries, 23
 # downloads lost on the evening of 24.11); requests by parts are not slowed.
 YOUTUBE_CHUNK_SIZE = 10 * 1024 * 1024
+# Prod 02.12 17:12-17:27 UTC: in the evening googlevideo.com stops answering
+# every route at once (the proxies and the server), and a request waited 10
+# retries of 20 s on each of its three routes: one short took 15 minutes before
+# the error. A file server that is silent for 15 s three times in a row is
+# given up on; a slow download that keeps receiving data is not affected.
+YOUTUBE_DOWNLOAD_RETRIES = 3
+YOUTUBE_SOCKET_TIMEOUT = 15
 
 
 def is_region_refusal(error: BaseException) -> bool:
@@ -404,6 +411,9 @@ class YouTubeVideoYdlController(YouTubeClientRotationMixin, YtDlpController):
             "extractor_args": youtube_extractor_args(YOUTUBE_PLAYER_CLIENTS[0]),
             "remote_components": ["ejs:github"],
             "http_chunk_size": YOUTUBE_CHUNK_SIZE,
+            "retries": YOUTUBE_DOWNLOAD_RETRIES,
+            "fragment_retries": YOUTUBE_DOWNLOAD_RETRIES,
+            "socket_timeout": YOUTUBE_SOCKET_TIMEOUT,
         }
         self._cookie_fallback = False
         self._yt_dlp.format_selector = self._yt_dlp.build_format_selector(
