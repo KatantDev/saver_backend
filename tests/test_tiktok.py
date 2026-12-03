@@ -221,6 +221,72 @@ async def test_falls_back_to_ydl_when_tikwm_fails() -> None:
 
 
 @pytest.mark.anyio
+async def test_hidden_video_is_asked_from_tikwm_again_with_a_longer_wait() -> None:
+    """Prod 26.11-03.12: 114 videos with status code 10231 ended with an error."""
+    controller, telegram = _controller()
+    ydl = AsyncMock()
+    ydl.message_id = 7
+    ydl.download_video.side_effect = tiktok_api_source.TikTokHiddenFromUsError(
+        "Video not available, status code 10231",
+    )
+    info = AsyncMock(side_effect=[None, SUCCESS["data"]])
+    with (
+        patch.object(controller, "get_video_info", info),
+        patch.object(controller, "_send_tikwm_data", AsyncMock()) as send,
+        patch.object(
+            controller, "_send_photo_post_without_tikwm", AsyncMock(return_value=False)
+        ),
+        patch.object(tiktok_api_source, "TikTokYdlController", return_value=ydl),
+    ):
+        await controller.download_video()
+
+    assert (
+        info.await_args_list[1].kwargs["timeout"]
+        == tiktok_api_source.TIKWM_SLOW_TIMEOUT
+    )
+    send.assert_awaited_once()
+    telegram.send_error_downloading.assert_not_awaited()
+    await controller.close()
+
+
+@pytest.mark.anyio
+async def test_long_wait_asks_tikwm_even_when_it_is_left_out() -> None:
+    """The one service that has the video is asked whatever happened before."""
+    controller, _ = _controller()
+    await controller._redis.set(tiktok_api_source.TIKWM_DOWN_KEY, 1)  # noqa: SLF001
+    post = AsyncMock(return_value=_response(SUCCESS))
+    with (
+        patch.object(controller, "_wait_for_slot", AsyncMock()),
+        patch.object(controller._client, "post", post),  # noqa: SLF001
+    ):
+        assert await controller.get_video_info(URL) is None
+        info = await controller.get_video_info(URL, timeout=30)
+
+    assert info is not None
+    assert post.await_args.kwargs["timeout"] == 30
+    await controller.close()
+
+
+@pytest.mark.anyio
+async def test_ydl_does_not_retry_a_hidden_video() -> None:
+    """Other proxies and the server got the same 10231 on prod: no retries."""
+    from yt_dlp.utils import DownloadError
+
+    with patch.object(
+        tiktok_api_source.TikTokYdlController.__mro__[1],
+        "get_video_info",
+        AsyncMock(
+            side_effect=DownloadError(
+                "ERROR: [TikTok] 1: Video not available, status code 10231"
+            )
+        ),
+    ):
+        controller = TikTokYdlController.__new__(TikTokYdlController)
+        with pytest.raises(tiktok_api_source.TikTokHiddenFromUsError):
+            await TikTokYdlController.get_video_info(controller, URL)
+
+
+@pytest.mark.anyio
 async def test_requests_wait_for_their_turn() -> None:
     """Two requests in a row are spaced by the tikwm interval."""
     controller, _ = _controller()

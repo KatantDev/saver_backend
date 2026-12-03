@@ -14,6 +14,7 @@ from redis.exceptions import RedisError
 from saver_backend.entities.enums import ProxyType, SourceEnum
 from saver_backend.services.consts import BASE_DOWNLOAD_PATH
 from saver_backend.services.downloaders.base_source import BaseSourceController
+from saver_backend.services.downloaders.exceptions import TikTokHiddenFromUsError
 from saver_backend.services.downloaders.schema import (
     PhotoDTO,
     PhotoListDTO,
@@ -46,6 +47,9 @@ TIKWM_SKIP_SECONDS = 180
 # An inline answer is accepted for about ten seconds, the whole wait cannot go
 # to tikwm.com there
 TIKWM_INLINE_TIMEOUT = 4
+# Videos TikTok hides from the bot's addresses (status code 10231) take tikwm.com
+# 8-10 seconds; they are asked again with this wait once yt-dlp has said so
+TIKWM_SLOW_TIMEOUT = 30
 
 # A photo post: yt-dlp answers «Unsupported URL» for it, so without tikwm.com
 # the user was told the post does not exist (26 such answers and 10 empty
@@ -128,7 +132,11 @@ class TikTokAPIController(BaseSourceController):
         except RedisError:
             return
 
-    async def get_video_info(self, url: str) -> dict[str, Any] | None:
+    async def get_video_info(
+        self,
+        url: str,
+        timeout: float | None = None,
+    ) -> dict[str, Any] | None:
         """
         Fetch video info from TikWM API.
 
@@ -136,11 +144,15 @@ class TikTokAPIController(BaseSourceController):
         returning the raw API response data for further processing.
 
         :param url: The TikTok video URL.
+        :param timeout: A longer wait for the one service that has the video;
+            tikwm.com is asked then even when it is left out for now.
         :return: The 'data' part of the TikWM API response or None on failure.
         """
-        if await self._tikwm_is_down():
+        if timeout is None and await self._tikwm_is_down():
             logging.warning("tikwm is left out for now, going to yt-dlp: %s", url)
             return None
+        if timeout is None:
+            timeout = TIKWM_INLINE_TIMEOUT if self._inline_query_id else TIKWM_TIMEOUT
 
         for _attempt in range(TIKWM_ATTEMPTS):
             await self._wait_for_slot()
@@ -148,9 +160,7 @@ class TikTokAPIController(BaseSourceController):
                 response = await self._client.post(
                     self._api_url,
                     data={"url": url},
-                    timeout=(
-                        TIKWM_INLINE_TIMEOUT if self._inline_query_id else TIKWM_TIMEOUT
-                    ),
+                    timeout=timeout,
                 )
                 response.raise_for_status()
                 api_response = TikWMResponse.model_validate(response.json())
@@ -353,12 +363,41 @@ class TikTokAPIController(BaseSourceController):
         )
         try:
             await controller.download_video()
+        except TikTokHiddenFromUsError:
+            self._message_id = controller.message_id
+            await self._ask_tikwm_patiently()
         except Exception:
             logging.exception("yt-dlp fallback failed: %s", self._resolution.url)
             self._message_id = controller.message_id
             await self._send_error_message()
         finally:
             await controller.close()
+
+    async def _ask_tikwm_patiently(self) -> None:
+        """
+        Ask tikwm.com again, waiting longer, for a video TikTok hides from us.
+
+        On prod (26.11-03.12) 114 such requests ended with an error: tikwm.com
+        had the video but answered after the usual 8 seconds.
+        """
+        logging.warning(
+            "TikTok hides the video from our addresses, asking tikwm again: %s",
+            self._resolution.url,
+        )
+        info = None
+        if not self._inline_query_id:
+            info = await self.get_video_info(
+                url=self._resolution.url,
+                timeout=TIKWM_SLOW_TIMEOUT,
+            )
+        if not info:
+            logging.error(
+                "TikTok hides the video from us and tikwm has not got it: %s",
+                self._resolution.url,
+            )
+            await self._send_error_message()
+            return
+        await self._send_tikwm_data(TikWMData.model_validate(info))
 
     async def _handle_slideshow(
         self,
@@ -439,8 +478,10 @@ class TikTokAPIController(BaseSourceController):
             await self._fallback_to_ydl()
             return
 
-        data = TikWMData.model_validate(info)
+        await self._send_tikwm_data(TikWMData.model_validate(info))
 
+    async def _send_tikwm_data(self, data: TikWMData) -> None:
+        """Send what tikwm.com gave: a photo set with music or a video."""
         if data.images and data.music:
             await self._handle_slideshow(data)
         elif data.play and data.cover:

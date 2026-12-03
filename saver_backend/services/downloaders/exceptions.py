@@ -41,6 +41,14 @@ class TikTokYtDlpDownloaderError(YtDlpDownloaderError):
     """Exception for TikTok yt-dlp."""
 
 
+class TikTokHiddenFromUsError(DownloaderError):
+    """
+    TikTok does not show the video to the bot's addresses (status code 10231).
+
+    tikwm.com still gives such videos, only slower than it is waited for.
+    """
+
+
 class KinovodCaptchaError(DownloaderError):
     """Exception for Kinovod Captcha error."""
 
