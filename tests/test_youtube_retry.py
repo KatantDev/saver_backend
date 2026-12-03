@@ -184,3 +184,25 @@ def test_russian_try_is_the_last_route() -> None:
     assert YouTubeVideoYdlController._next_route(source) is False  # noqa: SLF001
     retry = YouTubeVideoYdlController._retry_from_server  # noqa: SLF001
     assert retry(source, DownloadError("x")) is False
+
+
+def test_flagged_russian_proxy_hands_over_to_the_next() -> None:
+    """Prod 03.12: the random pick was the one Russian proxy YouTube flags."""
+    source = MagicMock()
+    source._yt_dlp.params = {}  # noqa: SLF001
+    ru = ["socks5://ru1:1", "socks5://ru2:1", "socks5://ru3:1"]
+
+    def set_proxy() -> None:
+        source._proxy = source._proxies.pop(0)  # noqa: SLF001
+
+    source._set_proxy.side_effect = set_proxy  # noqa: SLF001
+    with patch.object(settings, "proxies_ru", ru):
+        YtDlpController._switch_to_ru(source)  # noqa: SLF001
+
+    tried = [source._proxy]  # noqa: SLF001
+    while YouTubeVideoYdlController._next_route(source):  # noqa: SLF001
+        tried.append(source._proxy)  # noqa: SLF001
+
+    assert sorted(tried) == sorted(ru)
+    source._switch_to_direct.assert_not_called()  # noqa: SLF001
+    source._next_player_client.assert_not_called()  # noqa: SLF001
