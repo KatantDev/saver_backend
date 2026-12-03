@@ -7,8 +7,10 @@ from saver_backend.entities.enums import SourceEnum
 from saver_backend.services.downloaders.ydl_source import YtDlpController
 from saver_backend.services.downloaders.youtube_video_ydl_source import (
     YOUTUBE_CHUNK_SIZE,
+    YOUTUBE_DOWNLOAD_RETRIES,
     YOUTUBE_H264_FORMAT,
     YOUTUBE_PLAYER_CLIENTS,
+    YOUTUBE_SOCKET_TIMEOUT,
     YouTubeClientRotationMixin,
     is_gone,
     youtube_extractor_args,
@@ -35,6 +37,9 @@ class YouTubeShortsYdlController(YouTubeClientRotationMixin, YtDlpController):
             "extractor_args": youtube_extractor_args(YOUTUBE_PLAYER_CLIENTS[0]),
             "remote_components": ["ejs:github"],
             "http_chunk_size": YOUTUBE_CHUNK_SIZE,
+            "retries": YOUTUBE_DOWNLOAD_RETRIES,
+            "fragment_retries": YOUTUBE_DOWNLOAD_RETRIES,
+            "socket_timeout": YOUTUBE_SOCKET_TIMEOUT,
         }
         self._yt_dlp.format_selector = self._yt_dlp.build_format_selector(
             format_spec=youtube_params["format"]
