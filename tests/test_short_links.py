@@ -106,6 +106,12 @@ def test_ignores_pages_without_video_id(url: str) -> None:
             "14x8Uuc8Pxi",
         ),
         (
+            "https://www.facebook.com/ONEChampionship/videos/money-shot-elbek/2747189589068738/",
+            SourceEnum.FACEBOOK_YDL,
+            "https://www.facebook.com/ONEChampionship/videos/money-shot-elbek/2747189589068738/",
+            "2747189589068738",
+        ),
+        (
             "https://vkvideo.ru/clip-217896273_456248899",
             SourceEnum.VK_CLIPS_YDL,
             "https://vkvideo.ru/clip-217896273_456248899",
