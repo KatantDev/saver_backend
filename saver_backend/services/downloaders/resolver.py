@@ -404,9 +404,14 @@ class VKClipsDetector(Detector):
     }
 
     _CODE_RE: ClassVar[re.Pattern[str]] = re.compile(r"clip-?\d+_\d+")
-    # /clips/club217731003/feed/clip-217731003_456239960
+    # /clips/club217731003/feed/clip-217731003_456239960,
+    # vkvideo.ru/search/clip-219504596_456240085
     _FEED_RE: ClassVar[re.Pattern[str]] = re.compile(
-        r"^/clips/.*/(clip-?\d+_\d+)/?$",
+        r"^/(?:clips|search)/(?:.*/)?(clip-?\d+_\d+)/?$",
+    )
+    # A clip opened over a page: vk.ru/club?z=clip/owner-1/-1_2?tracker=...
+    _OPENED_CLIP_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"^clip/owner-?\d+/(-?\d+_\d+)",
     )
 
     def match(self, url: str) -> Optional[Resolution]:
@@ -426,8 +431,13 @@ class VKClipsDetector(Detector):
             url = f"{parsed.scheme}://{parsed.netloc}/{feed.group(1)}"
         elif parsed.query:
             match = self._CODE_RE.search(parsed.query)
+            opened = self._OPENED_CLIP_RE.match(
+                (parse_qs(parsed.query).get("z") or [""])[0],
+            )
             if match:
                 url = f"{parsed.scheme}://{parsed.netloc}/{match.group(0)}"
+            elif opened:
+                url = f"{parsed.scheme}://{parsed.netloc}/clip{opened.group(1)}"
 
         return _with_access_key(self._match_regex(url), parsed.query, "list")
 
@@ -632,17 +642,20 @@ class VKAPIDetector(Detector):
         "audio": re.compile(r"^/audio(?P<code>-?\d+_\d+(?:_[0-9a-f]+)?)/?$"),
     }
 
-    # A photo opened over a page: vk.com/feed?z=photo-1_2%2Falbum-1_0
-    _PHOTO_IN_QUERY_RE: ClassVar[re.Pattern[str]] = re.compile(r"photo(-?\d+_\d+)")
+    # A photo or a post opened over a page: vk.com/feed?z=photo-1_2%2Falbum-1_0,
+    # vk.ru/club?w=wall-1_2
+    _OPENED_RE: ClassVar[re.Pattern[str]] = re.compile(r"(photo|wall)(-?\d+_\d+)")
 
     def match(self, url: str) -> Optional[Resolution]:
         if not self._host_in(url, *self.HOSTS):
             return None
         parsed = urlparse(url)
-        opened = (parse_qs(parsed.query).get("z") or [""])[0]
-        photo = self._PHOTO_IN_QUERY_RE.match(opened)
-        if photo:
-            url = f"{parsed.scheme}://{parsed.netloc}/photo{photo.group(1)}"
+        query = parse_qs(parsed.query)
+        for name in ("z", "w"):
+            opened = self._OPENED_RE.match((query.get(name) or [""])[0])
+            if opened:
+                url = f"{parsed.scheme}://{parsed.netloc}/{opened.group(1)}{opened.group(2)}"
+                break
         return self._match_regex(url)
 
 
