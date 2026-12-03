@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 import re
 import secrets
 from abc import ABC
@@ -22,6 +23,7 @@ from saver_backend.services.downloaders.exceptions import (
     VideoInfoNotSetError,
 )
 from saver_backend.services.downloaders.schema import AudioDTO, PhotoDTO, VideoDTO
+from saver_backend.settings import settings
 
 DOWNLOAD_RETRIES = 10
 RETRY_PAUSE_SECONDS = 2
@@ -95,6 +97,12 @@ class YtDlpController(BaseSourceController, ABC):
     RETRIES_ON_ERROR: ClassVar[int] = 0
     # One more try without a proxy when the proxied ones failed (task 6)
     DIRECT_FALLBACK: ClassVar[bool] = False
+    # A last try through a Russian proxy after the server's own address.
+    # Prod 03.12 evening: YouTube files timed out or were refused through the
+    # server and the foreign proxies, while the Russian proxies got them.
+    RU_FALLBACK: ClassVar[bool] = False
+    # Set on the Russian proxy try: no other route is left after it
+    _last_resort_route: bool = False
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -222,8 +230,8 @@ class YtDlpController(BaseSourceController, ABC):
 
         attempts = self.RETRIES_ON_ERROR + 1
         direct_fallback = self.DIRECT_FALLBACK and bool(self._proxy)
-        if direct_fallback:
-            attempts += 1
+        ru_fallback = direct_fallback and self.RU_FALLBACK and bool(settings.proxies_ru)
+        attempts += int(direct_fallback) + int(ru_fallback)
         for attempt in range(attempts):
             last_attempt = attempt == attempts - 1
             try:
@@ -234,16 +242,26 @@ class YtDlpController(BaseSourceController, ABC):
             except DownloadError as e:
                 if last_attempt:
                     raise
-                go_direct = direct_fallback and attempt == attempts - 2
+                go_ru = ru_fallback and attempt == attempts - 2
+                go_direct = direct_fallback and attempt == attempts - 2 - int(
+                    ru_fallback
+                )
+                route = "through another proxy"
+                if go_ru:
+                    route = "through a Russian proxy"
+                elif go_direct:
+                    route = "without a proxy"
                 logging.warning(
                     "[%s] attempt %s failed for %s, retrying %s: %s",
                     self.SOURCE.value,
                     attempt + 1,
                     self._resolution.url,
-                    "without a proxy" if go_direct else "through another proxy",
+                    route,
                     e,
                 )
-                if go_direct:
+                if go_ru:
+                    self._switch_to_ru()
+                elif go_direct:
                     self._switch_to_direct()
                 else:
                     self._switch_proxy_for_retry()
@@ -254,6 +272,15 @@ class YtDlpController(BaseSourceController, ABC):
         self._proxy = ""
         self._proxies = []
         self._yt_dlp = self._create_yt_dlp({**self._yt_dlp.params, "proxy": ""})
+
+    def _switch_to_ru(self) -> None:
+        """Last try through a Russian proxy once the server's address has failed."""
+        self._proxy = random.choice(settings.proxies_ru)  # noqa: S311
+        self._proxies = []
+        self._last_resort_route = True
+        self._yt_dlp = self._create_yt_dlp(
+            {**self._yt_dlp.params, "proxy": self._proxy}
+        )
 
     def _switch_proxy_for_retry(self) -> None:
         """Take the next proxy, or a fresh yt-dlp session if none are left."""
