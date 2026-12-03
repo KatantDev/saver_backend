@@ -48,15 +48,19 @@ class GenericYdlController(YtDlpController):
         """
         Name a Snapchat file .mp4 and give it a readable title.
 
-        The file address ends with a code, not an extension, and yt-dlp took
-        the code for the extension (.IRZXSOY); the page title is the count of
-        likes and shares.
+        The file and cover addresses end with a code, not an extension, and
+        yt-dlp took the code for the extension (.IRZXSOY) and refused to save
+        the cover; the page title is the count of likes and shares.
         """
         if not self._is_snapchat:
             return info_dict
         for fmt in info_dict.get("formats") or []:
             fmt["ext"] = "mp4"
+            fmt["video_ext"] = "mp4"
         info_dict["ext"] = "mp4"
+        info_dict["video_ext"] = "mp4"
+        for thumbnail in info_dict.get("thumbnails") or []:
+            thumbnail["ext"] = "jpg"
         author = SNAPCHAT_AUTHOR_RE.search(str(info_dict.get("title") or ""))
         info_dict["title"] = (
             f"Spotlight by @{author.group(1)}" if author else "Snapchat Spotlight"
