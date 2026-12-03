@@ -51,6 +51,9 @@ from saver_backend.services.downloaders.seekinai_source import (
     KuaishouController,
     KwaiController,
 )
+from saver_backend.services.downloaders.soundcloud_ydl_source import (
+    SoundCloudYdlController,
+)
 from saver_backend.services.downloaders.tiktok_api_source import TikTokAPIController
 from saver_backend.services.downloaders.vk_api_source import (
     VKAPIController,
@@ -888,7 +891,9 @@ class OkDetector(Detector):
 @register_detector()
 class GenericYdlDetector(Detector):
     """
-    Detector for sites that need nothing but yt-dlp: Twitch and medal.tv.
+    Detector for sites that need nothing but yt-dlp.
+
+    Twitch, medal.tv and Snapchat Spotlight.
 
     Only links to one video are taken: a channel or a game page is not a
     download.
@@ -898,6 +903,13 @@ class GenericYdlDetector(Detector):
     CONTROLLER = GenericYdlController
     TWITCH_HOSTS = ("twitch.tv",)
     MEDAL_HOSTS = ("medal.tv",)
+    SNAPCHAT_HOSTS = ("snapchat.com",)
+    # Prod 26.11-03.12: 40 Snapchat links «not supported». A Spotlight video is
+    # /spotlight/<id> or /@user/spotlight/<id>; the share button's short link
+    # leads to story.snapchat.com/o/<id> (see link_unwrap)
+    _SPOTLIGHT_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"^/(?:@[^/]+/)?(?:spotlight|o)/(?P<code>[A-Za-z0-9_-]{20,})/?$",
+    )
     REGEX: ClassVar[dict[str, re.Pattern[str]]] = {
         "twitch_clip": re.compile(r"^/[^/]+/clip/(?P<code>[A-Za-z0-9_-]+)/?$"),
         "twitch_video": re.compile(r"^/videos/(?P<code>\d+)/?$"),
@@ -910,26 +922,108 @@ class GenericYdlDetector(Detector):
     def match(self, url: str) -> Optional[Resolution]:
         """Check if the url is a single video of a supported site."""
         parsed = urlparse(self._clean_url(url))
-        host = (parsed.hostname or "").lower()
         if self._host_in(url, *self.TWITCH_HOSTS):
-            if host == "clips.twitch.tv":
-                short = self._SHORT_CLIP_RE.match(parsed.path)
-                if not short:
-                    return None
-                return Resolution(
-                    source=self.SOURCE,
-                    url=f"https://clips.twitch.tv/{short.group(1)}",
-                    metadata={"type": "twitch_clip", "code": short.group(1)},
-                )
-            resolution = self._match_regex(url)
-            if resolution and str(resolution.metadata["type"]).startswith("twitch"):
-                return resolution
-            return None
+            return self._match_twitch(url)
         if self._host_in(url, *self.MEDAL_HOSTS):
-            resolution = self._match_regex(url)
-            if resolution and resolution.metadata["type"] == "medal_clip":
-                return resolution
+            return self._match_medal(url)
+        if self._host_in(url, *self.SNAPCHAT_HOSTS):
+            return self._match_snapchat(parsed.path)
         return None
+
+    def _match_twitch(self, url: str) -> Optional[Resolution]:
+        parsed = urlparse(self._clean_url(url))
+        if (parsed.hostname or "").lower() == "clips.twitch.tv":
+            short = self._SHORT_CLIP_RE.match(parsed.path)
+            if not short:
+                return None
+            return Resolution(
+                source=self.SOURCE,
+                url=f"https://clips.twitch.tv/{short.group(1)}",
+                metadata={"type": "twitch_clip", "code": short.group(1)},
+            )
+        resolution = self._match_regex(url)
+        if resolution and str(resolution.metadata["type"]).startswith("twitch"):
+            return resolution
+        return None
+
+    def _match_medal(self, url: str) -> Optional[Resolution]:
+        resolution = self._match_regex(url)
+        if resolution and resolution.metadata["type"] == "medal_clip":
+            return resolution
+        return None
+
+    def _match_snapchat(self, path: str) -> Optional[Resolution]:
+        spotlight = self._SPOTLIGHT_RE.match(path)
+        if not spotlight:
+            return None
+        code = spotlight.group("code")
+        # yt-dlp's Snapchat extractor takes /spotlight/<id> and fails («Unable
+        # to extract next.js data», 03.12); with a user name in the address
+        # the page goes to the generic extractor, which reads its video tag.
+        # Snapchat opens the video whatever the name.
+        return Resolution(
+            source=self.SOURCE,
+            url=f"https://www.snapchat.com/@snapchat/spotlight/{code}",
+            metadata={"type": "snapchat_spotlight", "code": code},
+        )
+
+
+@register_detector()
+class SoundCloudDetector(Detector):
+    """
+    A SoundCloud track: soundcloud.com/<artist>/<track>.
+
+    The share button's short link on.soundcloud.com/<code> is followed first
+    (link_unwrap). A profile, a playlist (/sets/) or a page of the site is not
+    one track.
+    """
+
+    SOURCE = SourceEnum.SOUNDCLOUD_YDL
+    CONTROLLER = SoundCloudYdlController
+    HOSTS = ("soundcloud.com", "www.soundcloud.com", "m.soundcloud.com")
+    REGEX: ClassVar[dict[str, re.Pattern[str]]] = {
+        "track": re.compile(r"^/(?P<artist>[\w-]+)/(?P<code>[\w-]+)/?$"),
+    }
+    _NOT_ARTISTS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "discover",
+            "search",
+            "stream",
+            "charts",
+            "you",
+            "settings",
+            "upload",
+            "pages",
+        },
+    )
+    _NOT_TRACKS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "sets",
+            "tracks",
+            "likes",
+            "reposts",
+            "albums",
+            "popular-tracks",
+            "followers",
+            "following",
+            "comments",
+            "spotlight",
+            "toptracks",
+        },
+    )
+
+    def match(self, url: str) -> Optional[Resolution]:
+        """Check if the url is one SoundCloud track."""
+        if not self._host_in(url, *self.HOSTS):
+            return None
+        resolution = self._match_regex(url)
+        if resolution is None:
+            return None
+        artist = str(resolution.metadata.get("artist", "")).lower()
+        code = str(resolution.metadata.get("code", "")).lower()
+        if artist in self._NOT_ARTISTS or code in self._NOT_TRACKS:
+            return None
+        return resolution
 
 
 @register_detector()
