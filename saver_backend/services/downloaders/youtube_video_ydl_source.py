@@ -367,11 +367,19 @@ class YouTubeClientRotationMixin:
         """
         Move to another proxy, then to the server's own address.
 
+        On the Russian proxies, tried last, only the next Russian proxy is left.
+
         :return: False when the request already goes from the server's address
-            or from the Russian proxy tried after it.
+            or no Russian proxy is left.
         """
-        if not self._proxy or self._last_resort_route:
+        if not self._proxy:
             return False
+        if self._last_resort_route:
+            if not self._proxies:
+                return False
+            # The client stays: the default one gets the files there
+            self._set_proxy()  # type: ignore[attr-defined]
+            return True
         if self._proxies and self._route_switches < MAX_PROXY_SWITCHES:
             self._route_switches += 1
             self._set_proxy()  # type: ignore[attr-defined]
