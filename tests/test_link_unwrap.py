@@ -35,6 +35,7 @@ GOOGLE_RESULT = (
         ),
         (f"смотри {R2BE}", R2BE),
         (GOOGLE_RESULT, GOOGLE_RESULT),
+        ("https://snapchat.com/t/vBSSAK04", "https://snapchat.com/t/vBSSAK04"),
         ("https://www.instagram.com/reel/DgaLHCcNdvB/", None),
         ("https://www.instagram.com/s/aGlnaGxpZ2h0OjE4MDY1", None),
         ("https://yandex.ru/search/?text=video", None),
@@ -136,6 +137,30 @@ async def test_instagram_share_link_without_redirect_is_kept() -> None:
 
     with patch.object(link_unwrap.httpx, "AsyncClient", _mock_client(handler)):
         assert await unwrap(IG_SHARE) is None
+
+
+@pytest.mark.anyio
+async def test_snapchat_short_link_goes_through_its_own_hops() -> None:
+    """snapchat.com/t -> www.snapchat.com:443/t -> story.snapchat.com/o/<id>."""
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        if request.url.host == "snapchat.com":
+            return httpx.Response(
+                301, headers={"location": "https://www.snapchat.com:443/t/vBSSAK04"}
+            )
+        return httpx.Response(
+            303, headers={"location": "https://story.snapchat.com/o/W7_ED?invite_id=1"}
+        )
+
+    with patch.object(link_unwrap.httpx, "AsyncClient", _mock_client(handler)):
+        assert (
+            await unwrap("https://snapchat.com/t/vBSSAK04")
+            == "https://story.snapchat.com/o/W7_ED?invite_id=1"
+        )
+
+    assert len(asked) == 2
 
 
 @pytest.mark.anyio

@@ -40,6 +40,12 @@ INSTAGRAM_SHARE_RE = re.compile(
 )
 # Short links of Rutube: r2be.ru/<code>/
 R2BE_RE = re.compile(r"^https?://(?:www\.)?r2be\.ru/[A-Za-z0-9_-]+", re.IGNORECASE)
+# The share button of Snapchat: snapchat.com/t/<code>, through
+# www.snapchat.com:443/t/<code> to story.snapchat.com/o/<id>
+SNAPCHAT_SHORT_RE = re.compile(
+    r"^https?://(?:www\.)?snapchat\.com(?::443)?/t/[A-Za-z0-9_-]+",
+    re.IGNORECASE,
+)
 # A Google search result: google.com/url?q=<link> or ?url=<link>
 GOOGLE_URL_RE = re.compile(
     r"^https?://(?:www\.)?google\.[a-z.]+/url\?\S+",
@@ -77,6 +83,7 @@ def wrapped_link(text: str) -> str | None:
             INSTAGRAM_SHARE_RE,
             R2BE_RE,
             GOOGLE_URL_RE,
+            SNAPCHAT_SHORT_RE,
         )
     ):
         return url
@@ -222,6 +229,8 @@ async def unwrap(url: str) -> str | None:
         target = await _redirect_target(url, INSTAGRAM_SHARE_RE)
     elif R2BE_RE.match(url):
         target = await _redirect_target(url, R2BE_RE)
+    elif SNAPCHAT_SHORT_RE.match(url):
+        target = await _redirect_target(url, SNAPCHAT_SHORT_RE)
     elif GOOGLE_URL_RE.match(url):
         target = _google_result_target(url)
     else:

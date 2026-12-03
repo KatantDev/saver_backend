@@ -1,3 +1,4 @@
+import re
 from typing import Any, ClassVar
 
 from saver_backend.entities.enums import SourceEnum
@@ -5,6 +6,9 @@ from saver_backend.services.downloaders.ydl_source import YtDlpController
 
 # The smaller side of the picture is capped: a stream recording may be 4K
 GENERIC_MAX_RESOLUTION = 1080
+SNAPCHAT_SPOTLIGHT = "snapchat_spotlight"
+# The page title of a Spotlight video: «26.7K likes, ... | <text> (@user»
+SNAPCHAT_AUTHOR_RE = re.compile(r"\(@([A-Za-z0-9._-]+)")
 
 
 class GenericYdlController(YtDlpController):
@@ -35,3 +39,26 @@ class GenericYdlController(YtDlpController):
         self._yt_dlp.format_selector = self._yt_dlp.build_format_selector(
             format_spec=params["format"],
         )
+
+    @property
+    def _is_snapchat(self) -> bool:
+        return self._resolution.metadata.get("type") == SNAPCHAT_SPOTLIGHT
+
+    def _prepare_info(self, info_dict: dict[str, Any]) -> dict[str, Any]:
+        """
+        Name a Snapchat file .mp4 and give it a readable title.
+
+        The file address ends with a code, not an extension, and yt-dlp took
+        the code for the extension (.IRZXSOY); the page title is the count of
+        likes and shares.
+        """
+        if not self._is_snapchat:
+            return info_dict
+        for fmt in info_dict.get("formats") or []:
+            fmt["ext"] = "mp4"
+        info_dict["ext"] = "mp4"
+        author = SNAPCHAT_AUTHOR_RE.search(str(info_dict.get("title") or ""))
+        info_dict["title"] = (
+            f"Spotlight by @{author.group(1)}" if author else "Snapchat Spotlight"
+        )
+        return info_dict
