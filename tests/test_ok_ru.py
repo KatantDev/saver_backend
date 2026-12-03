@@ -78,12 +78,23 @@ async def test_page_without_player_is_asked_again() -> None:
             AsyncMock(side_effect=answers),
         ) as read,
         patch.object(ok_ydl_source, "PLAYER_RETRY_PAUSE", 0),
+        patch.object(ok_ydl_source, "ok_stub", AsyncMock(return_value=None)),
     ):
         info = await OkYdlController.get_video_info(source, URL)
 
     assert info == {"id": "1"}
     assert read.await_count == 3
     assert source._switch_proxy_for_retry.call_count == 2  # noqa: SLF001
+
+
+def _gone_source(source: MagicMock) -> AsyncMock:
+    """Give the mock the real «cannot be had» answer; return its send."""
+    source._telegram_id = 1  # noqa: SLF001
+    source.delete_processing_message = AsyncMock()
+    send = AsyncMock()
+    source._telegram_bot_controller.send_content_not_found_error = send  # noqa: SLF001
+    source._say_gone = lambda reason: OkYdlController._say_gone(source, reason)  # noqa: SLF001
+    return send
 
 
 @pytest.mark.anyio
@@ -102,9 +113,7 @@ async def test_blocked_video_is_private_or_deleted(text: str) -> None:
     source = MagicMock()
     source.SOURCE = OkYdlController.SOURCE
     source._telegram_id = 1  # noqa: SLF001
-    source.delete_processing_message = AsyncMock()
-    send = AsyncMock()
-    source._telegram_bot_controller.send_content_not_found_error = send  # noqa: SLF001
+    send = _gone_source(source)
 
     with patch.object(
         YtDlpController,
@@ -142,6 +151,7 @@ async def test_other_errors_and_the_last_attempt_are_not_hidden() -> None:
             AsyncMock(side_effect=DownloadError(NO_PLAYER)),
         ) as read,
         patch.object(ok_ydl_source, "PLAYER_RETRY_PAUSE", 0),
+        patch.object(ok_ydl_source, "ok_stub", AsyncMock(return_value=None)),
         pytest.raises(DownloadError),
     ):
         await OkYdlController.get_video_info(source, URL)
@@ -151,3 +161,91 @@ async def test_other_errors_and_the_last_attempt_are_not_hidden() -> None:
 def test_download_is_retried_twice() -> None:
     """The download stage meets the same flaky answers."""
     assert OkYdlController.RETRIES_ON_ERROR == 2
+
+
+@pytest.mark.anyio
+async def test_deleted_video_is_said_so_after_one_try() -> None:
+    """Prod 26.11-03.12: a deleted video got five tries and «error, we were told»."""
+    source = MagicMock()
+    source.SOURCE = OkYdlController.SOURCE
+    send = _gone_source(source)
+
+    with (
+        patch.object(
+            YtDlpController,
+            "get_video_info",
+            AsyncMock(side_effect=DownloadError(NO_PLAYER)),
+        ) as read,
+        patch.object(
+            ok_ydl_source, "ok_stub", AsyncMock(return_value="видео не найдено")
+        ),
+    ):
+        info = await OkYdlController.get_video_info(source, URL)
+
+    assert info is None
+    assert read.await_count == 1
+    assert send.await_args.kwargs["reason"] == "not_found"
+
+
+@pytest.mark.anyio
+async def test_video_closed_to_the_region_is_asked_from_the_server() -> None:
+    """4820784974438 is closed to Russia (the proxies) and opens from the server."""
+    source = MagicMock()
+    source.SOURCE = OkYdlController.SOURCE
+    source._proxy = "socks5://ru"  # noqa: SLF001
+
+    def go_direct() -> None:
+        source._proxy = ""  # noqa: SLF001
+
+    source._switch_to_direct.side_effect = go_direct  # noqa: SLF001
+
+    with (
+        patch.object(
+            YtDlpController,
+            "get_video_info",
+            AsyncMock(side_effect=[DownloadError(NO_PLAYER), {"id": "1"}]),
+        ),
+        patch.object(
+            ok_ydl_source,
+            "ok_stub",
+            AsyncMock(return_value="видео недоступно для региона"),
+        ),
+    ):
+        info = await OkYdlController.get_video_info(source, URL)
+
+    assert info == {"id": "1"}
+    source._switch_to_direct.assert_called_once()  # noqa: SLF001
+
+
+@pytest.mark.anyio
+async def test_video_closed_everywhere_is_said_so() -> None:
+    """Closed from the server too: «private or not found», marked region_blocked."""
+    source = MagicMock()
+    source.SOURCE = OkYdlController.SOURCE
+    source._proxy = ""  # noqa: SLF001
+    send = _gone_source(source)
+
+    with (
+        patch.object(
+            YtDlpController,
+            "get_video_info",
+            AsyncMock(side_effect=DownloadError(NO_PLAYER)),
+        ) as read,
+        patch.object(
+            ok_ydl_source,
+            "ok_stub",
+            AsyncMock(return_value="видео недоступно для региона"),
+        ),
+    ):
+        info = await OkYdlController.get_video_info(source, URL)
+
+    assert info is None
+    assert read.await_count == 1
+    assert send.await_args.kwargs["reason"] == "region_blocked"
+
+
+def test_stub_is_read_from_the_page() -> None:
+    """The stub text of ok.ru as it comes in the page."""
+    page = '<div class="stub-empty_t">Видео недоступно для&nbsp;региона</div>'
+    assert ok_ydl_source.stub_text(page) == "видео недоступно для региона"
+    assert ok_ydl_source.stub_text("<div data-options='{}'>") is None
