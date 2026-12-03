@@ -227,6 +227,7 @@ class YouTubeClientRotationMixin:
     _proxies: list[str]
     _telegram_bot_controller: Any
     DIRECT_FALLBACK: ClassVar[bool]
+    _last_resort_route: bool
     _client_index: int = 0
     _routes_ready: bool = False
     _route_switches: int = 0
@@ -267,7 +268,7 @@ class YouTubeClientRotationMixin:
         :param error: The refusal YouTube gave through the proxy.
         :return: True when the request should be repeated.
         """
-        if not self._proxy or not self.DIRECT_FALLBACK:
+        if not self._proxy or not self.DIRECT_FALLBACK or self._last_resort_route:
             return False
         if not is_region_refusal(error):
             return False
@@ -328,9 +329,10 @@ class YouTubeClientRotationMixin:
         """
         Move to another proxy, then to the server's own address.
 
-        :return: False when the request already goes from the server's address.
+        :return: False when the request already goes from the server's address
+            or from the Russian proxy tried after it.
         """
-        if not self._proxy:
+        if not self._proxy or self._last_resort_route:
             return False
         if self._proxies and self._route_switches < MAX_PROXY_SWITCHES:
             self._route_switches += 1
@@ -399,6 +401,8 @@ class YouTubeVideoYdlController(YouTubeClientRotationMixin, YtDlpController):
     RETRIES_ON_ERROR: ClassVar[int] = 1
     # A blocked proxy gives 403 while the server itself can reach YouTube
     DIRECT_FALLBACK: ClassVar[bool] = True
+    # Evenings: files time out through the server and the foreign proxies
+    RU_FALLBACK: ClassVar[bool] = True
     COOKIES: ClassVar[bool] = False
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

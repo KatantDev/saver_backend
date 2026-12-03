@@ -13,6 +13,7 @@ from saver_backend.services.downloaders.youtube_shorts_ydl_source import (
 from saver_backend.services.downloaders.youtube_video_ydl_source import (
     YouTubeVideoYdlController,
 )
+from saver_backend.settings import settings
 
 
 def _source(retries: int, fetch_results: list[object]) -> MagicMock:
@@ -20,6 +21,7 @@ def _source(retries: int, fetch_results: list[object]) -> MagicMock:
     source.SOURCE = SourceEnum.YOUTUBE_VIDEO_YDL
     source.RETRIES_ON_ERROR = retries
     source.DIRECT_FALLBACK = False
+    source.RU_FALLBACK = False
     source._selected_format_id = None  # noqa: SLF001
     source._resolution.metadata = {}  # noqa: SLF001
     source._resolution.url = "https://youtu.be/x"  # noqa: SLF001
@@ -106,3 +108,79 @@ def test_retry_without_spare_proxies_starts_a_fresh_session() -> None:
     YtDlpController._switch_proxy_for_retry(source)  # noqa: SLF001
 
     assert source._yt_dlp is fresh  # noqa: SLF001
+
+
+@pytest.mark.anyio
+async def test_youtube_goes_server_then_russian_proxy_last() -> None:
+    """Prod 03.12 evening: only the Russian proxies got YouTube files."""
+    source = _source(
+        retries=1,
+        fetch_results=[
+            DownloadError("a"),
+            DownloadError("b"),
+            DownloadError("c"),
+            None,
+        ],
+    )
+    source.DIRECT_FALLBACK = True
+    source.RU_FALLBACK = True
+    source._proxy = "socks5://p:1"  # noqa: SLF001
+    order: list[str] = []
+    source._switch_proxy_for_retry.side_effect = lambda: order.append("proxy")  # noqa: SLF001
+    source._switch_to_direct.side_effect = lambda: order.append("direct")  # noqa: SLF001
+    source._switch_to_ru.side_effect = lambda: order.append("ru")  # noqa: SLF001
+
+    with (
+        patch.object(ydl_source, "RETRY_PAUSE_SECONDS", 0),
+        patch.object(settings, "proxies_ru", ["socks5://ru:1"]),
+    ):
+        await YtDlpController.download_video(source)
+
+    assert order == ["proxy", "direct", "ru"]
+    last = source._fetch_and_send.await_args_list[-1]  # noqa: SLF001
+    assert last.kwargs["raise_errors"] is False
+
+
+@pytest.mark.anyio
+async def test_no_russian_try_without_russian_proxies() -> None:
+    """Without Russian proxies the server's address stays the last try."""
+    source = _source(
+        retries=1,
+        fetch_results=[DownloadError("a"), DownloadError("b"), DownloadError("c")],
+    )
+    source.DIRECT_FALLBACK = True
+    source.RU_FALLBACK = True
+    source._proxy = "socks5://p:1"  # noqa: SLF001
+
+    with (
+        patch.object(ydl_source, "RETRY_PAUSE_SECONDS", 0),
+        patch.object(settings, "proxies_ru", []),
+        pytest.raises(DownloadError, match="c"),
+    ):
+        await YtDlpController.download_video(source)
+
+    source._switch_to_ru.assert_not_called()  # noqa: SLF001
+    source._switch_to_direct.assert_called_once_with()  # noqa: SLF001
+
+
+def test_youtube_sources_end_on_a_russian_proxy() -> None:
+    """Video and shorts get the Russian try, other sources do not."""
+    assert YouTubeVideoYdlController.RU_FALLBACK is True
+    assert YouTubeShortsYdlController.RU_FALLBACK is True
+    assert YtDlpController.RU_FALLBACK is False
+
+
+def test_russian_try_is_the_last_route() -> None:
+    """On the Russian proxy a route failure does not go back to the server."""
+    source = MagicMock()
+    source._yt_dlp.params = {}  # noqa: SLF001
+
+    with patch.object(settings, "proxies_ru", ["socks5://ru:1"]):
+        YtDlpController._switch_to_ru(source)  # noqa: SLF001
+
+    assert source._proxy == "socks5://ru:1"  # noqa: SLF001
+    assert source._proxies == []  # noqa: SLF001
+    assert source._last_resort_route is True  # noqa: SLF001
+    assert YouTubeVideoYdlController._next_route(source) is False  # noqa: SLF001
+    retry = YouTubeVideoYdlController._retry_from_server  # noqa: SLF001
+    assert retry(source, DownloadError("x")) is False
