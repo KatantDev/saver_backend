@@ -5,9 +5,7 @@ import httpx
 import pytest
 from aiogram.types import Chat, Message, Update
 
-from saver_backend.entities.enums import SourceEnum
 from saver_backend.services import link_unwrap
-from saver_backend.services.downloaders.resolver import SourceResolver
 from saver_backend.services.link_unwrap import unwrap, wrapped_link
 from saver_backend.telegram_bot.middlewares import link_unwrap as middleware_module
 from saver_backend.telegram_bot.middlewares.link_unwrap import LinkUnwrapMiddleware
@@ -42,10 +40,8 @@ GOOGLE_RESULT = (
             "https://on.soundcloud.com/YICJVaoTTUeAwZYnH4",
             "https://on.soundcloud.com/YICJVaoTTUeAwZYnH4",
         ),
-        (
-            "https://fb.watch/LgO8YCyBJF/?mibextid=Nif5oz",
-            "https://fb.watch/LgO8YCyBJF/?mibextid=Nif5oz",
-        ),
+        # fb.watch sends servers and proxies to the login page (prod 03.12)
+        ("https://fb.watch/LgO8YCyBJF/?mibextid=Nif5oz", None),
         ("https://www.instagram.com/reel/DgaLHCcNdvB/", None),
         ("https://www.instagram.com/s/aGlnaGxpZ2h0OjE4MDY1", None),
         ("https://yandex.ru/search/?text=video", None),
@@ -311,22 +307,3 @@ async def test_yandex_page_is_asked_through_a_proxy_after_a_timeout() -> None:
 
     # 03.12: through socks5:// curl never reached Yandex, socks5h:// works
     assert used == [None, "socks5h://ru"]
-
-
-@pytest.mark.anyio
-async def test_fb_watch_leads_to_the_watch_page() -> None:
-    """Prod 26.11-03.12: fb.watch links were answered «not supported»."""
-    target = (
-        "https://www.facebook.com/watch/?v=1626402338646921&ref=sharing"
-        "&share_url=https%3A%2F%2Ffb.watch%2FLgO8YCyBJF%2F"
-    )
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(302, headers={"location": target})
-
-    with patch.object(link_unwrap.httpx, "AsyncClient", _mock_client(handler)):
-        assert await unwrap("https://fb.watch/LgO8YCyBJF/") == target
-
-    resolution = SourceResolver().resolve(target)
-    assert resolution.source == SourceEnum.FACEBOOK_YDL
-    assert resolution.metadata["code"] == "1626402338646921"
