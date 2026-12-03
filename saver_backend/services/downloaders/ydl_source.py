@@ -274,9 +274,14 @@ class YtDlpController(BaseSourceController, ABC):
         self._yt_dlp = self._create_yt_dlp({**self._yt_dlp.params, "proxy": ""})
 
     def _switch_to_ru(self) -> None:
-        """Last try through a Russian proxy once the server's address has failed."""
-        self._proxy = random.choice(settings.proxies_ru)  # noqa: S311
-        self._proxies = []
+        """
+        Last try through the Russian proxies once the server's address has failed.
+
+        All of them in random order: YouTube flags one of five (prod 03.12), and
+        a flagged one hands the request to the next instead of ending it.
+        """
+        proxies = random.sample(settings.proxies_ru, len(settings.proxies_ru))
+        self._proxy, *self._proxies = proxies
         self._last_resort_route = True
         self._yt_dlp = self._create_yt_dlp(
             {**self._yt_dlp.params, "proxy": self._proxy}
