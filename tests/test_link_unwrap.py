@@ -13,6 +13,12 @@ from saver_backend.telegram_bot.middlewares.link_unwrap import LinkUnwrapMiddlew
 YANDEX = "https://yandex.ru/video/preview/12351958289685876736"
 YANDEX_TOUCH = "https://yandex.kz/video/touch/preview/17231410149701787393?text=a"
 SHARE = "https://share.google/NthyacRiR5oHsUKqAN"
+IG_SHARE = "https://www.instagram.com/share/BAbb-kdjP4"
+R2BE = "https://r2be.ru/YTiJPj8/?r=a"
+GOOGLE_RESULT = (
+    "https://www.google.com/url?opi=89978449"
+    "&q=https://www.youtube.com/watch%3Fv%3DLT9kzvUfvsk&sa=U"
+)
 
 
 @pytest.mark.parametrize(
@@ -22,6 +28,15 @@ SHARE = "https://share.google/NthyacRiR5oHsUKqAN"
         (f"look {YANDEX_TOUCH}", YANDEX_TOUCH),
         ("https://ya.ru/video/preview/123", "https://ya.ru/video/preview/123"),
         (SHARE, SHARE),
+        (IG_SHARE, IG_SHARE),
+        (
+            "https://instagram.com/share/reel/BAbb-kdjP4/",
+            "https://instagram.com/share/reel/BAbb-kdjP4/",
+        ),
+        (f"смотри {R2BE}", R2BE),
+        (GOOGLE_RESULT, GOOGLE_RESULT),
+        ("https://www.instagram.com/reel/DgaLHCcNdvB/", None),
+        ("https://www.instagram.com/s/aGlnaGxpZ2h0OjE4MDY1", None),
         ("https://yandex.ru/search/?text=video", None),
         ("https://youtu.be/mztYUsX_3PQ", None),
         ("no link here", None),
@@ -83,6 +98,85 @@ async def test_share_google_stops_at_the_first_address_outside_google() -> None:
         assert await unwrap(SHARE) == "https://ok.ru/video/123"
 
     assert asked == [SHARE, "https://www.google.com/share.google?q=abc"]
+
+
+def _mock_client(handler: Any) -> Any:
+    real_client = httpx.AsyncClient
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    return client
+
+
+@pytest.mark.anyio
+async def test_instagram_share_link_leads_to_the_reel() -> None:
+    """26.11-03.12: 358 such links got «not supported» on prod."""
+    asked: list[httpx.Request] = []
+    reel = "https://www.instagram.com/reel/DgaLHCcNdvB/?evlk=M2tlZm93MW1tbnA5"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(302, headers={"location": reel})
+
+    with patch.object(link_unwrap.httpx, "AsyncClient", _mock_client(handler)):
+        assert await unwrap(IG_SHARE) == reel
+
+    # Only the short link is asked, as a plain client: a browser gets the page
+    assert [str(r.url) for r in asked] == [IG_SHARE]
+    assert asked[0].headers["user-agent"].startswith("curl/")
+
+
+@pytest.mark.anyio
+async def test_instagram_share_link_without_redirect_is_kept() -> None:
+    """The page instead of a redirect: the message goes on as it came."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html></html>")
+
+    with patch.object(link_unwrap.httpx, "AsyncClient", _mock_client(handler)):
+        assert await unwrap(IG_SHARE) is None
+
+
+@pytest.mark.anyio
+async def test_r2be_link_leads_to_rutube() -> None:
+    """A relative redirect is read against the short link."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            303,
+            headers={
+                "location": "https://rutube.ru/video/20991362aee9968f6465129dee62c76d/?r=a"
+            },
+        )
+
+    with patch.object(link_unwrap.httpx, "AsyncClient", _mock_client(handler)):
+        assert (
+            await unwrap(R2BE)
+            == "https://rutube.ru/video/20991362aee9968f6465129dee62c76d/?r=a"
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("url", "target"),
+    [
+        (GOOGLE_RESULT, "https://www.youtube.com/watch?v=LT9kzvUfvsk"),
+        (
+            "https://www.google.com/url?sa=t&url=https://www.youtube.com/watch%3Fv%3DhqsP60mzltg&ved=2",
+            "https://www.youtube.com/watch?v=hqsP60mzltg",
+        ),
+        ("https://www.google.com/url?sa=t&url=CAESZgHEIkXXV6nnHxwjwwOWM8CU", None),
+    ],
+)
+async def test_google_result_gives_the_address_it_carries(
+    url: str, target: str | None
+) -> None:
+    """No request at all: the address is in the link."""
+    with patch.object(
+        link_unwrap.httpx, "AsyncClient", MagicMock(side_effect=AssertionError)
+    ):
+        assert await unwrap(url) == target
 
 
 @pytest.mark.anyio
@@ -180,4 +274,5 @@ async def test_yandex_page_is_asked_through_a_proxy_after_a_timeout() -> None:
     ):
         assert await unwrap(YANDEX) == "https://rutube.ru/video/abc/"
 
-    assert used == [None, "socks5://ru"]
+    # 03.12: through socks5:// curl never reached Yandex, socks5h:// works
+    assert used == [None, "socks5h://ru"]

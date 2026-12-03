@@ -165,3 +165,35 @@ def test_menu_size_counts_the_audio_and_original_track_wins() -> None:
 def test_limit_is_telegrams_two_gigabytes() -> None:
     """Prod 21-23.11: 93 files between 2 and 3 GB got FILE_PARTS_INVALID."""
     assert MAX_FILE_SIZE_BYTES < 2000 * MB
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("shorts", [False, True])
+async def test_silent_file_server_is_given_up_on_sooner(shorts: bool) -> None:
+    """Prod 02.12: a short waited 10 x 20 s on each of three routes, 15 minutes."""
+    from saver_backend.entities.enums import SourceEnum
+    from saver_backend.entities.resolution import Resolution
+    from saver_backend.services.downloaders.youtube_shorts_ydl_source import (
+        YouTubeShortsYdlController,
+    )
+
+    cls = YouTubeShortsYdlController if shorts else YouTubeVideoYdlController
+    controller = cls(
+        resolution=Resolution(
+            source=SourceEnum.YOUTUBE_VIDEO_YDL,
+            url="https://youtu.be/RpT8-vgzkS0",
+            metadata={"code": "RpT8-vgzkS0", "type": "short"},
+        ),
+        telegram_bot_controller=MagicMock(),
+        telegram_id=1,
+        user_dao=AsyncMock(),
+        history_dao=AsyncMock(),
+        cache_dao=AsyncMock(),
+        message_id=1,
+    )
+    controller._switch_to_direct()
+    params = controller._yt_dlp.params
+    assert params["retries"] == 3
+    assert params["fragment_retries"] == 3
+    assert params["socket_timeout"] == 15
+    await controller.close()

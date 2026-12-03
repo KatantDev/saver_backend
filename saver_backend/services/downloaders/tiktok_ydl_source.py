@@ -1,9 +1,18 @@
 import logging
 from typing import Any, ClassVar, Dict
 
+from yt_dlp.utils import DownloadError
+
 from saver_backend.entities.enums import SourceEnum
-from saver_backend.services.downloaders.exceptions import TikTokYtDlpDownloaderError
+from saver_backend.services.downloaders.exceptions import (
+    TikTokHiddenFromUsError,
+    TikTokYtDlpDownloaderError,
+)
 from saver_backend.services.downloaders.ydl_source import YtDlpController
+
+# TikTok's answer for a video it does not show to the bot's addresses; tikwm.com
+# gave all three such videos checked on 03.12 (114 failures on 26.11-03.12)
+HIDDEN_FROM_US = "status code 10231"
 
 
 class TikTokYdlController(YtDlpController):
@@ -27,8 +36,19 @@ class TikTokYdlController(YtDlpController):
         )
 
     async def get_video_info(self, url: str) -> Dict[str, Any] | None:
-        """Override to raise a specific error for slideshows (which return no info)."""
-        info = await super().get_video_info(url)
+        """
+        Override to raise a specific error for slideshows (which return no info).
+
+        :raises TikTokHiddenFromUsError: TikTok hides the video from the bot's
+            addresses. Other proxies and the server got the same answer on
+            prod (29.11-01.12), so it is not retried here.
+        """
+        try:
+            info = await super().get_video_info(url)
+        except DownloadError as e:
+            if HIDDEN_FROM_US in str(e):
+                raise TikTokHiddenFromUsError(str(e)) from e
+            raise
         if not info:
             raise TikTokYtDlpDownloaderError
         return info

@@ -203,6 +203,27 @@ RUTUBE_PRIVATE = (
             SourceEnum.VK_API_YDL,
             "https://vk.com/photo-1_456239017",
         ),
+        # Prod 26.11-03.12: a post or a clip opened over a page was «not supported»
+        (
+            "https://vk.ru/radiomost?w=wall-35671823_23369",
+            SourceEnum.VK_API_YDL,
+            "https://vk.ru/wall-35671823_23369",
+        ),
+        (
+            "https://vk.ru/id780743479?w=wall780743479_332#:~:text=a",
+            SourceEnum.VK_API_YDL,
+            "https://vk.ru/wall780743479_332",
+        ),
+        (
+            "https://vk.ru/figura_room?z=clip%2Fowner-201675189%2F-201675189_456254963%3Ftracker%3D1",
+            SourceEnum.VK_CLIPS_YDL,
+            "https://vk.ru/clip-201675189_456254963",
+        ),
+        (
+            "https://vkvideo.ru/search/clip-219504596_456240085?block_id=PUlQVA8",
+            SourceEnum.VK_CLIPS_YDL,
+            "https://vkvideo.ru/clip-219504596_456240085",
+        ),
         (
             RUTUBE_PRIVATE,
             SourceEnum.RUTUBE_YDL,

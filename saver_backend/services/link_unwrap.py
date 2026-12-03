@@ -6,6 +6,12 @@ own address, and share.google is a redirect made by the share button of the
 Google app. People send such links as they are; the bot answered «not
 supported» (55 times on prod on 21-23.11) although it downloads the video
 itself.
+
+On 26.11-03.12 the bot answered «not supported» to 358 Instagram links of the
+share button (instagram.com/share/<code>, 60 people), to short Rutube links of
+r2be.ru and to Google search results (google.com/url?q=<link>). Instagram and
+r2be.ru answer such a link with a redirect to the reel or the video; Google
+keeps the address in the link itself.
 """
 
 import json
@@ -13,7 +19,7 @@ import logging
 import re
 import secrets
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from curl_cffi.requests import AsyncSession
@@ -27,6 +33,18 @@ YANDEX_VIDEO_RE = re.compile(
     re.IGNORECASE,
 )
 SHARE_GOOGLE_RE = re.compile(r"^https?://share\.google/[A-Za-z0-9_-]+", re.IGNORECASE)
+# The share button of the Instagram app: /share/<code>, /share/reel/<code>
+INSTAGRAM_SHARE_RE = re.compile(
+    r"^https?://(?:www\.|m\.)?instagram\.com/share/(?:(?:reels?|p)/)?[A-Za-z0-9_-]+/?(?:[?#]\S*)?$",
+    re.IGNORECASE,
+)
+# Short links of Rutube: r2be.ru/<code>/
+R2BE_RE = re.compile(r"^https?://(?:www\.)?r2be\.ru/[A-Za-z0-9_-]+", re.IGNORECASE)
+# A Google search result: google.com/url?q=<link> or ?url=<link>
+GOOGLE_URL_RE = re.compile(
+    r"^https?://(?:www\.)?google\.[a-z.]+/url\?\S+",
+    re.IGNORECASE,
+)
 VIDEO_URL_RE = re.compile(r'"videoUrl":"((?:[^"\\]|\\.)+)"')
 URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
@@ -36,6 +54,8 @@ YANDEX_TIMEOUT = 6
 # share.google answers with a redirect to google.com, which redirects on
 MAX_GOOGLE_HOPS = 3
 GOOGLE_HOSTS = ("share.google", "google.com", "www.google.com")
+# Instagram answers a browser with the page and a plain client with a redirect
+PLAIN_CLIENT_HEADERS = {"User-Agent": "curl/8.5.0"}
 
 
 def wrapped_link(text: str) -> str | None:
@@ -49,9 +69,31 @@ def wrapped_link(text: str) -> str | None:
     if not found:
         return None
     url = found.group(0)
-    if YANDEX_VIDEO_RE.match(url) or SHARE_GOOGLE_RE.match(url):
+    if any(
+        pattern.match(url)
+        for pattern in (
+            YANDEX_VIDEO_RE,
+            SHARE_GOOGLE_RE,
+            INSTAGRAM_SHARE_RE,
+            R2BE_RE,
+            GOOGLE_URL_RE,
+        )
+    ):
         return url
     return None
+
+
+def _remote_dns(proxy: str) -> str:
+    """
+    The proxy with names resolved on its side.
+
+    curl answered «cannot complete SOCKS5 connection» (error 97) for every
+    proxy of prod given as socks5://, and the page was never read through a
+    proxy (03.12); with socks5h:// the same proxies give it in a second.
+    """
+    if proxy.lower().startswith("socks5://"):
+        return "socks5h://" + proxy[len("socks5://") :]
+    return proxy
 
 
 async def _yandex_page(url: str) -> Any:
@@ -61,7 +103,7 @@ async def _yandex_page(url: str) -> Any:
     proxies = [*settings.proxies_ru, *settings.proxies]
     routes: list[str | None] = [None]
     if proxies:
-        routes.append(secrets.choice(proxies))
+        routes.append(_remote_dns(secrets.choice(proxies)))
     for attempt, proxy in enumerate(routes, start=1):
         try:
             async with AsyncSession(
@@ -122,17 +164,66 @@ async def _share_google_target(url: str) -> str | None:
     return None
 
 
+async def _redirect_target(url: str, wrapper: re.Pattern[str]) -> str | None:
+    """
+    Where a short link leads: the first address that is not a short link.
+
+    Only the short link itself is requested; the address it leads to is not.
+    """
+    current = url
+    try:
+        async with httpx.AsyncClient(
+            timeout=UNWRAP_TIMEOUT,
+            follow_redirects=False,
+            headers=PLAIN_CLIENT_HEADERS,
+        ) as client:
+            for _hop in range(MAX_GOOGLE_HOPS):
+                response = await client.get(current)
+                location = response.headers.get("location")
+                if not response.is_redirect or not location:
+                    logging.warning(
+                        "Short link gave no redirect (status %s): %s",
+                        response.status_code,
+                        url,
+                    )
+                    return None
+                location = str(response.url.join(location))
+                if not wrapper.match(location):
+                    return location
+                current = location
+    except httpx.HTTPError as e:
+        logging.warning("Short link was not followed: %s: %s", type(e).__name__, url)
+    return None
+
+
+def _google_result_target(url: str) -> str | None:
+    query = parse_qs(urlparse(url).query)
+    for name in ("q", "url"):
+        value = (query.get(name) or [""])[0]
+        if value.lower().startswith(("http://", "https://")):
+            return value
+    # Newer results carry the address encoded (url=CAES...) and Google
+    # answers a plain request for them with 400: nothing to do
+    return None
+
+
 async def unwrap(url: str) -> str | None:
     """
     Address of the video a wrapping link points to.
 
-    :param url: A Yandex Video preview link or a share.google link.
+    :param url: A link picked by wrapped_link.
     :return: The address of the video, None when it could not be found.
     """
     if YANDEX_VIDEO_RE.match(url):
         target = await _yandex_video_target(url)
     elif SHARE_GOOGLE_RE.match(url):
         target = await _share_google_target(url)
+    elif INSTAGRAM_SHARE_RE.match(url):
+        target = await _redirect_target(url, INSTAGRAM_SHARE_RE)
+    elif R2BE_RE.match(url):
+        target = await _redirect_target(url, R2BE_RE)
+    elif GOOGLE_URL_RE.match(url):
+        target = _google_result_target(url)
     else:
         return None
     if not target or not target.lower().startswith(("http://", "https://")):
