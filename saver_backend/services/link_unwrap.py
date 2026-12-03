@@ -83,6 +83,19 @@ def wrapped_link(text: str) -> str | None:
     return None
 
 
+def _remote_dns(proxy: str) -> str:
+    """
+    The proxy with names resolved on its side.
+
+    curl answered «cannot complete SOCKS5 connection» (error 97) for every
+    proxy of prod given as socks5://, and the page was never read through a
+    proxy (03.12); with socks5h:// the same proxies give it in a second.
+    """
+    if proxy.lower().startswith("socks5://"):
+        return "socks5h://" + proxy[len("socks5://") :]
+    return proxy
+
+
 async def _yandex_page(url: str) -> Any:
     # Yandex shows a captcha to a plain HTTP client and the page to a browser.
     # The server's own address is tried first; on 24-25.11 it timed out for 10
@@ -90,7 +103,7 @@ async def _yandex_page(url: str) -> Any:
     proxies = [*settings.proxies_ru, *settings.proxies]
     routes: list[str | None] = [None]
     if proxies:
-        routes.append(secrets.choice(proxies))
+        routes.append(_remote_dns(secrets.choice(proxies)))
     for attempt, proxy in enumerate(routes, start=1):
         try:
             async with AsyncSession(

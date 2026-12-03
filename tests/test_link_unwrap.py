@@ -274,4 +274,5 @@ async def test_yandex_page_is_asked_through_a_proxy_after_a_timeout() -> None:
     ):
         assert await unwrap(YANDEX) == "https://rutube.ru/video/abc/"
 
-    assert used == [None, "socks5://ru"]
+    # 03.12: through socks5:// curl never reached Yandex, socks5h:// works
+    assert used == [None, "socks5h://ru"]
