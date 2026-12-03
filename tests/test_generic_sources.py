@@ -122,6 +122,7 @@ async def test_snapchat_file_gets_mp4_and_a_title() -> None:
         {
             "ext": "IRZXSOY",
             "title": "26.7K likes, 138 comments | 💔 (@jjeelliill",
+            "fulltitle": "26.7K likes, 138 comments | 💔 (@jjeelliill",
             "formats": [{"format_id": "0", "ext": "IRZXSOY"}],
             "thumbnails": [{"id": "0", "url": "https://cf-st.sc-cdn.net/d/x?uc=46"}],
         },
@@ -131,4 +132,5 @@ async def test_snapchat_file_gets_mp4_and_a_title() -> None:
     # Dev 03.12: the cover kept the code for an extension and yt-dlp refused it
     assert info["thumbnails"][0]["ext"] == "jpg"
     assert info["title"] == "Spotlight by @jjeelliill"
+    assert info["fulltitle"] == "Spotlight by @jjeelliill"
     await controller.close()

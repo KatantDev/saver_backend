@@ -62,7 +62,7 @@ class GenericYdlController(YtDlpController):
         for thumbnail in info_dict.get("thumbnails") or []:
             thumbnail["ext"] = "jpg"
         author = SNAPCHAT_AUTHOR_RE.search(str(info_dict.get("title") or ""))
-        info_dict["title"] = (
-            f"Spotlight by @{author.group(1)}" if author else "Snapchat Spotlight"
-        )
+        title = f"Spotlight by @{author.group(1)}" if author else "Snapchat Spotlight"
+        # The caption reads fulltitle first: on dev it was still the likes count
+        info_dict["title"] = info_dict["fulltitle"] = title
         return info_dict
