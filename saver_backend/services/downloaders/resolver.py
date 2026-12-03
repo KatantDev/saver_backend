@@ -888,7 +888,9 @@ class OkDetector(Detector):
 @register_detector()
 class GenericYdlDetector(Detector):
     """
-    Detector for sites that need nothing but yt-dlp: Twitch and medal.tv.
+    Detector for sites that need nothing but yt-dlp.
+
+    Twitch, medal.tv and Snapchat Spotlight.
 
     Only links to one video are taken: a channel or a game page is not a
     download.
@@ -898,6 +900,13 @@ class GenericYdlDetector(Detector):
     CONTROLLER = GenericYdlController
     TWITCH_HOSTS = ("twitch.tv",)
     MEDAL_HOSTS = ("medal.tv",)
+    SNAPCHAT_HOSTS = ("snapchat.com",)
+    # Prod 26.11-03.12: 40 Snapchat links «not supported». A Spotlight video is
+    # /spotlight/<id> or /@user/spotlight/<id>; the share button's short link
+    # leads to story.snapchat.com/o/<id> (see link_unwrap)
+    _SPOTLIGHT_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"^/(?:@[^/]+/)?(?:spotlight|o)/(?P<code>[A-Za-z0-9_-]{20,})/?$",
+    )
     REGEX: ClassVar[dict[str, re.Pattern[str]]] = {
         "twitch_clip": re.compile(r"^/[^/]+/clip/(?P<code>[A-Za-z0-9_-]+)/?$"),
         "twitch_video": re.compile(r"^/videos/(?P<code>\d+)/?$"),
@@ -910,26 +919,50 @@ class GenericYdlDetector(Detector):
     def match(self, url: str) -> Optional[Resolution]:
         """Check if the url is a single video of a supported site."""
         parsed = urlparse(self._clean_url(url))
-        host = (parsed.hostname or "").lower()
         if self._host_in(url, *self.TWITCH_HOSTS):
-            if host == "clips.twitch.tv":
-                short = self._SHORT_CLIP_RE.match(parsed.path)
-                if not short:
-                    return None
-                return Resolution(
-                    source=self.SOURCE,
-                    url=f"https://clips.twitch.tv/{short.group(1)}",
-                    metadata={"type": "twitch_clip", "code": short.group(1)},
-                )
-            resolution = self._match_regex(url)
-            if resolution and str(resolution.metadata["type"]).startswith("twitch"):
-                return resolution
-            return None
+            return self._match_twitch(url)
         if self._host_in(url, *self.MEDAL_HOSTS):
-            resolution = self._match_regex(url)
-            if resolution and resolution.metadata["type"] == "medal_clip":
-                return resolution
+            return self._match_medal(url)
+        if self._host_in(url, *self.SNAPCHAT_HOSTS):
+            return self._match_snapchat(parsed.path)
         return None
+
+    def _match_twitch(self, url: str) -> Optional[Resolution]:
+        parsed = urlparse(self._clean_url(url))
+        if (parsed.hostname or "").lower() == "clips.twitch.tv":
+            short = self._SHORT_CLIP_RE.match(parsed.path)
+            if not short:
+                return None
+            return Resolution(
+                source=self.SOURCE,
+                url=f"https://clips.twitch.tv/{short.group(1)}",
+                metadata={"type": "twitch_clip", "code": short.group(1)},
+            )
+        resolution = self._match_regex(url)
+        if resolution and str(resolution.metadata["type"]).startswith("twitch"):
+            return resolution
+        return None
+
+    def _match_medal(self, url: str) -> Optional[Resolution]:
+        resolution = self._match_regex(url)
+        if resolution and resolution.metadata["type"] == "medal_clip":
+            return resolution
+        return None
+
+    def _match_snapchat(self, path: str) -> Optional[Resolution]:
+        spotlight = self._SPOTLIGHT_RE.match(path)
+        if not spotlight:
+            return None
+        code = spotlight.group("code")
+        # yt-dlp's Snapchat extractor takes /spotlight/<id> and fails («Unable
+        # to extract next.js data», 03.12); with a user name in the address
+        # the page goes to the generic extractor, which reads its video tag.
+        # Snapchat opens the video whatever the name.
+        return Resolution(
+            source=self.SOURCE,
+            url=f"https://www.snapchat.com/@snapchat/spotlight/{code}",
+            metadata={"type": "snapchat_spotlight", "code": code},
+        )
 
 
 @register_detector()
