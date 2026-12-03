@@ -41,6 +41,7 @@ class SourceEnum(str, Enum):
     ADULT_YDL = "adult_ydl"
     FACEBOOK_YDL = "facebook_ydl"
     GENERIC_YDL = "generic_ydl"
+    SOUNDCLOUD_YDL = "soundcloud_ydl"
     UNSUPPORTED = "unsupported"
     M3U8_YDL = "m3u8_ydl"
     KINOVOD_YDL = "kinovod_ydl"
