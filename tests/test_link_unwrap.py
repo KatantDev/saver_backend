@@ -40,6 +40,8 @@ GOOGLE_RESULT = (
             "https://on.soundcloud.com/YICJVaoTTUeAwZYnH4",
             "https://on.soundcloud.com/YICJVaoTTUeAwZYnH4",
         ),
+        # fb.watch sends servers and proxies to the login page (prod 03.12)
+        ("https://fb.watch/LgO8YCyBJF/?mibextid=Nif5oz", None),
         ("https://www.instagram.com/reel/DgaLHCcNdvB/", None),
         ("https://www.instagram.com/s/aGlnaGxpZ2h0OjE4MDY1", None),
         ("https://yandex.ru/search/?text=video", None),
