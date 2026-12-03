@@ -25,6 +25,8 @@ class YouTubeShortsYdlController(YouTubeClientRotationMixin, YtDlpController):
     RETRIES_ON_ERROR: ClassVar[int] = 1
     # A blocked proxy gives 403 while the server itself can reach YouTube
     DIRECT_FALLBACK: ClassVar[bool] = True
+    # Evenings: files time out through the server and the foreign proxies
+    RU_FALLBACK: ClassVar[bool] = True
     COOKIES: ClassVar[bool] = False
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
