@@ -52,6 +52,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  bgutil:
+  pot-provider:
     ports:
       - "127.0.0.1:4416:4416"
