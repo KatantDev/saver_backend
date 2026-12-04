@@ -185,7 +185,9 @@ def youtube_extractor_args(clients: tuple[str, ...]) -> dict[str, Any]:
     :return: extractor_args with the PO token provider and the clients.
     """
     return {
-        "youtubepot-bgutilhttp": {"base_url": ["http://saver_backend-bgutil:4416"]},
+        "youtubepot-bgutilhttp": {
+            "base_url": ["http://saver_backend-pot-provider:4416"]
+        },
         "youtube": {"player_client": list(clients)},
     }
 

@@ -24,6 +24,9 @@ tasks:
           echo "✅ Containers running, performing rollout..."
           # Migrate before the new code starts; a failed migration stops the deploy
           {{.DOCKER_COMPOSE}} run --rm migrator
+          # The PO-token server is not rolled out with the app: start it, or
+          # recreate it when its image or settings changed (a no-op otherwise)
+          {{.DOCKER_COMPOSE}} up -d --no-deps pot-provider
           docker rollout api
           {{.DOCKER_COMPOSE}} exec nginx nginx -s reload
           docker rollout taskiq-worker
