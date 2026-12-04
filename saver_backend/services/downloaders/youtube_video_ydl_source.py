@@ -40,8 +40,12 @@ YOUTUBE_PLAYER_CLIENTS: tuple[tuple[str, ...], ...] = (
 BOT_CHECK_TEXT = "Sign in to confirm"
 # What it answers for an age-restricted video, through any address.
 AGE_CHECK_TEXT = "confirm your age"
-# How long a flagged proxy is left out for YouTube.
-BLOCKED_PROXY_PAUSE_SECONDS = 3 * 60 * 60
+# How long a flagged proxy is left out for YouTube. On prod YouTube flags ~3
+# proxies an hour (8-9 in the evening), so with 3 hours all 7 were left out
+# most of the day, and a probe (04.12) found 4 of the 7 paused proxies
+# answering. The check is often for one video, not for the proxy: the other
+# 3 refused one test video and gave the other.
+BLOCKED_PROXY_PAUSE_SECONDS = 30 * 60
 # Proxies tried for one request before the server's own address.
 MAX_PROXY_SWITCHES = 2
 # A levelled «-drc» audio track loses to the original of the same bitrate.
