@@ -141,6 +141,92 @@ async def test_youtube_goes_server_then_russian_proxy_last() -> None:
     assert last.kwargs["raise_errors"] is False
 
 
+FILE_TIMEOUT = (
+    "ERROR: [download] Got error: HTTPSConnectionPool(host='rr2---sn.googlevideo.com',"
+    " port=443): Read timed out. (read timeout=15.0). Giving up after 3 retries"
+)
+
+
+@pytest.mark.anyio
+async def test_file_timeout_goes_straight_to_a_russian_proxy() -> None:
+    """Prod 03.12 evening: the next proxy and the server time out on the file too."""
+    source = _source(retries=1, fetch_results=[DownloadError(FILE_TIMEOUT), None])
+    source.DIRECT_FALLBACK = True
+    source.RU_FALLBACK = True
+    source._proxy = "socks5://p:1"  # noqa: SLF001
+
+    with (
+        patch.object(ydl_source, "RETRY_PAUSE_SECONDS", 0),
+        patch.object(settings, "proxies_ru", ["socks5://ru:1"]),
+    ):
+        await YtDlpController.download_video(source)
+
+    source._switch_to_ru.assert_called_once_with()  # noqa: SLF001
+    source._switch_proxy_for_retry.assert_not_called()  # noqa: SLF001
+    source._switch_to_direct.assert_not_called()  # noqa: SLF001
+    last = source._fetch_and_send.await_args_list[-1]  # noqa: SLF001
+    assert last.kwargs["raise_errors"] is False
+
+
+@pytest.mark.anyio
+async def test_file_timeout_on_the_russian_proxy_is_raised() -> None:
+    """The Russian try stays the last one."""
+    source = _source(
+        retries=1,
+        fetch_results=[DownloadError(FILE_TIMEOUT), DownloadError(FILE_TIMEOUT)],
+    )
+    source.DIRECT_FALLBACK = True
+    source.RU_FALLBACK = True
+    source._proxy = "socks5://p:1"  # noqa: SLF001
+
+    with (
+        patch.object(ydl_source, "RETRY_PAUSE_SECONDS", 0),
+        patch.object(settings, "proxies_ru", ["socks5://ru:1"]),
+        pytest.raises(DownloadError, match="Read timed out"),
+    ):
+        await YtDlpController.download_video(source)
+
+    assert source._fetch_and_send.await_count == 2  # noqa: SLF001
+
+
+@pytest.mark.anyio
+async def test_file_timeout_without_russian_proxies_keeps_the_routes() -> None:
+    """Without Russian proxies a file timeout still tries the other routes."""
+    source = _source(
+        retries=1,
+        fetch_results=[DownloadError(FILE_TIMEOUT), DownloadError(FILE_TIMEOUT), None],
+    )
+    source.DIRECT_FALLBACK = True
+    source.RU_FALLBACK = True
+    source._proxy = "socks5://p:1"  # noqa: SLF001
+
+    with (
+        patch.object(ydl_source, "RETRY_PAUSE_SECONDS", 0),
+        patch.object(settings, "proxies_ru", []),
+    ):
+        await YtDlpController.download_video(source)
+
+    source._switch_to_ru.assert_not_called()  # noqa: SLF001
+    source._switch_proxy_for_retry.assert_called_once_with()  # noqa: SLF001
+    source._switch_to_direct.assert_called_once_with()  # noqa: SLF001
+
+
+def test_file_failure_is_told_from_an_info_failure() -> None:
+    """Only a failed file download skips the routes in between."""
+    assert ydl_source.is_file_failure(DownloadError(FILE_TIMEOUT))
+    assert ydl_source.is_file_failure(
+        DownloadError(
+            "ERROR: [download] Got error: HTTP Error 503: Service Unavailable"
+        )
+    )
+    assert not ydl_source.is_file_failure(
+        DownloadError("ERROR: [youtube] x: Sign in to confirm you're not a bot.")
+    )
+    assert not ydl_source.is_file_failure(
+        DownloadError("ERROR: [youtube] x: Requested format is not available.")
+    )
+
+
 @pytest.mark.anyio
 async def test_no_russian_try_without_russian_proxies() -> None:
     """Without Russian proxies the server's address stays the last try."""

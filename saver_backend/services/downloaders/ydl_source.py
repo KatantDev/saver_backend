@@ -79,6 +79,17 @@ CONNECTION_FAILURE_HINTS = (
 MAX_CONNECTION_RETRIES = 2
 
 
+def is_file_failure(error: BaseException) -> bool:
+    """
+    Whether the video info was read but its file could not be downloaded.
+
+    Prod 03.12 18-21 UTC: 81 YouTube downloads timed out on the file; in about
+    85% of them the next proxy and the server's address timed out on the same
+    file server, about 70 s each, before the Russian proxy got the file.
+    """
+    return "[download] got error" in str(error).lower()
+
+
 def is_connection_failure(error: BaseException) -> bool:
     """Whether the request died on the way, before the site answered."""
     text = str(error).lower()
@@ -232,7 +243,8 @@ class YtDlpController(BaseSourceController, ABC):
         direct_fallback = self.DIRECT_FALLBACK and bool(self._proxy)
         ru_fallback = direct_fallback and self.RU_FALLBACK and bool(settings.proxies_ru)
         attempts += int(direct_fallback) + int(ru_fallback)
-        for attempt in range(attempts):
+        attempt = 0
+        while True:
             last_attempt = attempt == attempts - 1
             try:
                 await self._fetch_and_send(
@@ -242,9 +254,14 @@ class YtDlpController(BaseSourceController, ABC):
             except DownloadError as e:
                 if last_attempt:
                     raise
-                go_ru = ru_fallback and attempt == attempts - 2
-                go_direct = direct_fallback and attempt == attempts - 2 - int(
-                    ru_fallback
+                # A file server that times out on one route times out on the
+                # others too: straight to the Russian proxies, without waiting
+                # about 70 s on each of the routes in between
+                go_ru = ru_fallback and (attempt == attempts - 2 or is_file_failure(e))
+                go_direct = (
+                    not go_ru
+                    and direct_fallback
+                    and attempt == attempts - 2 - int(ru_fallback)
                 )
                 route = "through another proxy"
                 if go_ru:
@@ -265,6 +282,7 @@ class YtDlpController(BaseSourceController, ABC):
                     self._switch_to_direct()
                 else:
                     self._switch_proxy_for_retry()
+                attempt = attempts - 1 if go_ru else attempt + 1
                 await asyncio.sleep(RETRY_PAUSE_SECONDS)
 
     def _switch_to_direct(self) -> None:
