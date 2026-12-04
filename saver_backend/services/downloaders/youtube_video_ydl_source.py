@@ -578,12 +578,14 @@ class YouTubeVideoYdlController(YouTubeClientRotationMixin, YtDlpController):
                 params = self._yt_dlp.params
                 self._yt_dlp.close()
                 del self._yt_dlp
-                params.get("extractor_args", {}).update(
-                    {
-                        "youtube": {
-                            "player_client": ["mweb"],
-                        }
-                    }
+                # The default client with the cookies. mweb was here: with the
+                # cookies it gets one 360p file and the rest SABR-only, so the
+                # quality picked in the menu was «Requested format is not
+                # available» through every route, the Russian ones too (prod
+                # 03.12: 40 of ~44 such failures came this way). Checked 04.12:
+                # mweb 1 format, default 27, the picked one downloads in 8 s.
+                params["extractor_args"] = youtube_extractor_args(
+                    YOUTUBE_PLAYER_CLIENTS[0],
                 )
                 self._set_cookies(force_set=self._cookie_fallback)
                 params.pop("proxy")

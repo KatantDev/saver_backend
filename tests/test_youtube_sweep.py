@@ -19,6 +19,7 @@ from saver_backend.services.downloaders.youtube_shorts_ydl_source import (
     YouTubeShortsYdlController,
 )
 from saver_backend.services.downloaders.youtube_video_ydl_source import (
+    YOUTUBE_PLAYER_CLIENTS,
     YouTubeVideoYdlController,
     download_format_chain,
     is_age_restricted,
@@ -400,3 +401,42 @@ async def test_timeouts_are_retried_a_limited_number_of_times() -> None:
     assert controller._yt_dlp.extract_info.call_count == MAX_CONNECTION_RETRIES + 1
     assert is_connection_failure(TIMEOUT)
     assert not is_connection_failure(GEO)
+
+
+@pytest.mark.anyio
+async def test_cookie_fallback_keeps_the_default_client() -> None:
+    """
+    The cookies go with the default client, not mweb.
+
+    Prod 04.12 07:14-07:44: all proxies flagged, the server got the bot check,
+    the cookies went with mweb, which gets one 360p file, and the picked
+    quality was «Requested format is not available» on every route.
+    """
+    controller = _youtube(YouTubeVideoYdlController, "")
+    controller._yt_dlp = MagicMock(
+        params={"proxy": "", "extractor_args": {"youtube": {"player_client": ["x"]}}},
+    )
+    controller._yt_dlp.extract_info = MagicMock(
+        side_effect=DownloadError("Sign in to confirm you’re not a bot"),
+    )
+    retried = MagicMock(params={})
+    info = {"id": "afedl8HylCY", "ext": "mp4", "formats": []}
+    retried.extract_info = MagicMock(return_value=info)
+    created: list[dict[str, Any]] = []
+
+    def create(params: dict[str, Any]) -> Any:
+        created.append(params)
+        retried.params = params
+        return retried
+
+    controller._create_yt_dlp = create
+    controller._set_cookies = MagicMock()
+
+    with patch.object(VideoDTO, "from_yt_dlp", return_value=MagicMock()):
+        result = await controller.get_video_info("https://youtu.be/afedl8HylCY")
+
+    assert result == info
+    clients = created[0]["extractor_args"]["youtube"]["player_client"]
+    assert clients == list(YOUTUBE_PLAYER_CLIENTS[0])
+    assert "mweb" not in clients
+    controller._set_cookies.assert_called_once_with(force_set=True)
