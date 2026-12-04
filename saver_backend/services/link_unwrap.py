@@ -12,6 +12,10 @@ share button (instagram.com/share/<code>, 60 people), to short Rutube links of
 r2be.ru and to Google search results (google.com/url?q=<link>). Instagram and
 r2be.ru answer such a link with a redirect to the reel or the video; Google
 keeps the address in the link itself.
+
+On 03.12 19:31 one person sent 39 share links in three minutes, and Instagram
+sent a third of them from the server's address to its login page; the same
+links led to the reel from every address on the next morning.
 """
 
 import json
@@ -38,6 +42,12 @@ INSTAGRAM_SHARE_RE = re.compile(
     r"^https?://(?:www\.|m\.)?instagram\.com/share/(?:(?:reels?|p)/)?[A-Za-z0-9_-]+/?(?:[?#]\S*)?$",
     re.IGNORECASE,
 )
+# Where Instagram sends a request it does not want to answer from this address
+INSTAGRAM_LOGIN_RE = re.compile(
+    r"^https?://(?:www\.)?instagram\.com/accounts/login", re.IGNORECASE
+)
+# Proxies asked after the server's address was sent to the login page
+INSTAGRAM_SHARE_PROXY_TRIES = 2
 # Short links of Rutube: r2be.ru/<code>/
 R2BE_RE = re.compile(r"^https?://(?:www\.)?r2be\.ru/[A-Za-z0-9_-]+", re.IGNORECASE)
 # The share button of Snapchat: snapchat.com/t/<code>, through
@@ -176,7 +186,11 @@ async def _share_google_target(url: str) -> str | None:
     return None
 
 
-async def _redirect_target(url: str, wrapper: re.Pattern[str]) -> str | None:
+async def _redirect_target(
+    url: str,
+    wrapper: re.Pattern[str],
+    proxy: str | None = None,
+) -> str | None:
     """
     Where a short link leads: the first address that is not a short link.
 
@@ -188,6 +202,7 @@ async def _redirect_target(url: str, wrapper: re.Pattern[str]) -> str | None:
             timeout=UNWRAP_TIMEOUT,
             follow_redirects=False,
             headers=PLAIN_CLIENT_HEADERS,
+            proxy=proxy,
         ) as client:
             for _hop in range(MAX_GOOGLE_HOPS):
                 response = await client.get(current)
@@ -205,6 +220,25 @@ async def _redirect_target(url: str, wrapper: re.Pattern[str]) -> str | None:
                 current = location
     except httpx.HTTPError as e:
         logging.warning("Short link was not followed: %s: %s", type(e).__name__, url)
+    return None
+
+
+async def _instagram_share_target(url: str) -> str | None:
+    """Where an Instagram share link leads, through a proxy after a login page."""
+    proxies = list(settings.proxies)
+    picked = secrets.SystemRandom().sample(
+        proxies, min(INSTAGRAM_SHARE_PROXY_TRIES, len(proxies))
+    )
+    routes: list[str | None] = [None, *(_remote_dns(p) for p in picked)]
+    for proxy in routes:
+        target = await _redirect_target(url, INSTAGRAM_SHARE_RE, proxy=proxy)
+        if not target or not INSTAGRAM_LOGIN_RE.match(target):
+            return target
+        logging.warning(
+            "Instagram sent the share link to its login page (%s): %s",
+            "through a proxy" if proxy else "from the server",
+            url,
+        )
     return None
 
 
@@ -231,7 +265,7 @@ async def unwrap(url: str) -> str | None:
     elif SHARE_GOOGLE_RE.match(url):
         target = await _share_google_target(url)
     elif INSTAGRAM_SHARE_RE.match(url):
-        target = await _redirect_target(url, INSTAGRAM_SHARE_RE)
+        target = await _instagram_share_target(url)
     elif R2BE_RE.match(url):
         target = await _redirect_target(url, R2BE_RE)
     elif SNAPCHAT_SHORT_RE.match(url):

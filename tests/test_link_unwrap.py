@@ -145,6 +145,79 @@ async def test_instagram_share_link_without_redirect_is_kept() -> None:
         assert await unwrap(IG_SHARE) is None
 
 
+LOGIN = "https://www.instagram.com/accounts/login/?next=https%3A%2F%2Fwww.instagram.com%2Fshare%2FBAbb"
+REEL = "https://www.instagram.com/reel/DgaLHCcNdvB/?evlk=M2tlZm93MW1tbnA5"
+
+
+def _client_by_route(answers: dict[str | None, str], routes: list[str | None]) -> Any:
+    """A client that redirects to the address given for its proxy."""
+    real_client = httpx.AsyncClient
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        proxy = kwargs.pop("proxy", None)
+        routes.append(proxy)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(302, headers={"location": answers[proxy]})
+
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    return client
+
+
+@pytest.mark.anyio
+async def test_instagram_login_page_is_asked_again_through_a_proxy() -> None:
+    """Prod 03.12 19:31: a third of 39 share links went to the login page."""
+    routes: list[str | None] = []
+    answers = {None: LOGIN, "socks5h://p:1": REEL}
+
+    with (
+        patch.object(
+            link_unwrap.httpx, "AsyncClient", _client_by_route(answers, routes)
+        ),
+        patch.object(link_unwrap.settings, "proxies", ["socks5://p:1"]),
+    ):
+        assert await unwrap(IG_SHARE) == REEL
+
+    assert routes == [None, "socks5h://p:1"]
+
+
+@pytest.mark.anyio
+async def test_instagram_login_page_everywhere_gives_nothing() -> None:
+    """The login page is not passed on as the link of the video."""
+    routes: list[str | None] = []
+    proxies = ["socks5://p:1", "socks5://p:2", "socks5://p:3"]
+    answers: dict[str | None, str] = {None: LOGIN}
+    answers.update({link_unwrap._remote_dns(p): LOGIN for p in proxies})  # noqa: SLF001
+
+    with (
+        patch.object(
+            link_unwrap.httpx, "AsyncClient", _client_by_route(answers, routes)
+        ),
+        patch.object(link_unwrap.settings, "proxies", proxies),
+    ):
+        assert await unwrap(IG_SHARE) is None
+
+    assert len(routes) == 1 + link_unwrap.INSTAGRAM_SHARE_PROXY_TRIES
+    assert routes[0] is None
+
+
+@pytest.mark.anyio
+async def test_instagram_share_without_proxies_asks_once() -> None:
+    """Without proxies only the server's address is asked."""
+    routes: list[str | None] = []
+
+    with (
+        patch.object(
+            link_unwrap.httpx, "AsyncClient", _client_by_route({None: LOGIN}, routes)
+        ),
+        patch.object(link_unwrap.settings, "proxies", []),
+    ):
+        assert await unwrap(IG_SHARE) is None
+
+    assert routes == [None]
+
+
 @pytest.mark.anyio
 async def test_snapchat_short_link_goes_through_its_own_hops() -> None:
     """snapchat.com/t -> www.snapchat.com:443/t -> story.snapchat.com/o/<id>."""
