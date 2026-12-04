@@ -78,7 +78,7 @@
 | `redis` | `valkey/valkey:8-alpine` | брокер Taskiq (DB 1) + FSM-стор aiogram. Valkey — BSD-3 OSS-форк Redis под Linux Foundation, drop-in совместимый |
 | `nginx` | `nginx:1.28-trixie` | TLS-терминация, обратный прокси к `api` |
 | `telegram-bot-api` | `aiogram/telegram-bot-api:9.6` | self-hosted Bot API (для отдачи файлов до 2 ГБ) |
-| `bgutil` | `brainicism/bgutil-ytdlp-pot-provider:1.3.0` | провайдер PO-токенов для yt-dlp/YouTube |
+| `pot-provider` | `brainicism/bgutil-ytdlp-pot-provider:2.0.2` | провайдер PO-токенов для yt-dlp/YouTube |
 | `chrome` | `chromedp/headless-shell:148.0.7778.97` | headless Chrome через CDP для источника Kinovod (Playwright) |
 
 Поток данных:
