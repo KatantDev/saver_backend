@@ -440,3 +440,124 @@ async def test_cookie_fallback_keeps_the_default_client() -> None:
     assert clients == list(YOUTUBE_PLAYER_CLIENTS[0])
     assert "mweb" not in clients
     controller._set_cookies.assert_called_once_with(force_set=True)
+
+
+def _bot_check_then(controller: Any, answers: list[Any]) -> list[dict[str, Any]]:
+    """Each new yt-dlp session gives the next answer; the params are kept."""
+    # yt-dlp keeps the options dict it was given: the cookie file set on the
+    # base options is in the session params too
+    params = {"proxy": "", "extractor_args": {"youtube": {"player_client": ["x"]}}}
+    controller._base_options = params
+    controller._yt_dlp = MagicMock(params=params)
+    controller._yt_dlp.extract_info = MagicMock(
+        side_effect=DownloadError("Sign in to confirm you’re not a bot"),
+    )
+    created: list[dict[str, Any]] = []
+
+    def create(params: dict[str, Any]) -> Any:
+        created.append(dict(params))
+        session = MagicMock(params=params)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            session.extract_info = MagicMock(side_effect=answer)
+        else:
+            session.extract_info = MagicMock(return_value=answer)
+        return session
+
+    controller._create_yt_dlp = create
+
+    def set_cookies(force_set: bool = False) -> None:
+        controller._base_options["cookiefile"] = "/cookies/cookies2.txt"
+
+    controller._set_cookies = set_cookies
+    return created
+
+
+@pytest.mark.anyio
+async def test_bot_check_with_the_cookies_goes_to_the_russian_proxies() -> None:
+    """
+    After the server with the cookies the info goes through a Russian proxy.
+
+    Prod 05-07.12: 613 videos failed with the bot check on the proxies, the
+    server and the cookies, the Russian proxies were never tried for the info.
+    """
+    controller = _youtube(YouTubeVideoYdlController, "")
+    info = {"id": "afedl8HylCY", "ext": "mp4", "formats": []}
+    created = _bot_check_then(
+        controller,
+        [DownloadError("Sign in to confirm you’re not a bot"), info],
+    )
+
+    with (
+        patch.object(
+            ydl_source.settings, "proxies_ru", ["socks5://ru-a", "socks5://ru-b"]
+        ),
+        patch.object(VideoDTO, "from_yt_dlp", return_value=MagicMock()),
+    ):
+        result = await controller.get_video_info("https://youtu.be/afedl8HylCY")
+
+    assert result == info
+    assert len(created) == 2
+    assert created[0]["cookiefile"] == "/cookies/cookies2.txt"
+    assert created[1]["proxy"] in ("socks5://ru-a", "socks5://ru-b")
+    assert "cookiefile" not in created[1]
+    assert "cookiefile" not in controller._base_options
+    assert controller._last_resort_route
+
+
+@pytest.mark.anyio
+async def test_bot_check_on_a_russian_proxy_takes_the_next_one() -> None:
+    """A Russian proxy with the bot check hands the request to the next one."""
+    controller = _youtube(YouTubeVideoYdlController, "")
+    info = {"id": "afedl8HylCY", "ext": "mp4", "formats": []}
+    bot = DownloadError("Sign in to confirm you’re not a bot")
+    created = _bot_check_then(controller, [bot, bot, info])
+
+    with (
+        patch.object(
+            ydl_source.settings, "proxies_ru", ["socks5://ru-a", "socks5://ru-b"]
+        ),
+        patch.object(VideoDTO, "from_yt_dlp", return_value=MagicMock()),
+    ):
+        result = await controller.get_video_info("https://youtu.be/afedl8HylCY")
+
+    assert result == info
+    assert {created[1]["proxy"], created[2]["proxy"]} == {
+        "socks5://ru-a",
+        "socks5://ru-b",
+    }
+
+
+@pytest.mark.anyio
+async def test_bot_check_everywhere_ends_with_the_error() -> None:
+    """When every Russian proxy asks to sign in too, the error goes on as before."""
+    controller = _youtube(YouTubeVideoYdlController, "")
+    bot = DownloadError("Sign in to confirm you’re not a bot")
+    _bot_check_then(controller, [bot, bot, bot])
+
+    with (
+        patch.object(
+            ydl_source.settings, "proxies_ru", ["socks5://ru-a", "socks5://ru-b"]
+        ),
+        patch.object(VideoDTO, "from_yt_dlp", return_value=MagicMock()),
+        pytest.raises(DownloadError),
+    ):
+        await controller.get_video_info("https://youtu.be/afedl8HylCY")
+
+
+@pytest.mark.anyio
+async def test_age_check_does_not_go_to_the_russian_proxies() -> None:
+    """«Sign in to confirm your age» is about the video, not the address."""
+    controller = _youtube(YouTubeVideoYdlController, "")
+    controller._cookie_fallback = True
+    controller._yt_dlp = MagicMock(params={"proxy": ""})
+    controller._yt_dlp.extract_info = MagicMock(
+        side_effect=DownloadError("Sign in to confirm your age"),
+    )
+    controller._create_yt_dlp = MagicMock()
+
+    with patch.object(ydl_source.settings, "proxies_ru", ["socks5://ru-a"]):
+        result = await controller.get_video_info("https://youtu.be/afedl8HylCY")
+
+    assert result is None
+    controller._create_yt_dlp.assert_not_called()
