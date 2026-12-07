@@ -15,6 +15,7 @@ from saver_backend.services.downloaders.ydl_source import (
     is_connection_failure,
     is_cookie_file,
 )
+from saver_backend.settings import settings
 
 # H.264 + AAC in mp4, up to 1080p (vertical too)
 YOUTUBE_H264_FORMAT = (
@@ -232,7 +233,9 @@ class YouTubeClientRotationMixin:
     _proxy: str | None
     _proxies: list[str]
     _telegram_bot_controller: Any
+    _base_options: dict[str, Any]
     DIRECT_FALLBACK: ClassVar[bool]
+    RU_FALLBACK: ClassVar[bool]
     _last_resort_route: bool
     _client_index: int = 0
     _routes_ready: bool = False
@@ -283,6 +286,35 @@ class YouTubeClientRotationMixin:
             error,
         )
         self._switch_to_direct()  # type: ignore[attr-defined]
+        return True
+
+    def _retry_through_ru(self, error: BaseException) -> bool:
+        """
+        Get the video info through the Russian proxies after the other routes.
+
+        Used when YouTube asked to sign in on the proxies, the server and the
+        server with the cookie file.
+
+        Prod 05-07.12: 613 videos (217 people) failed with «Sign in to confirm
+        you're not a bot» through a proxy, the server and the server with the
+        cookie file, while the Russian proxies were never tried for the info,
+        only for the file. A probe on 07.12 got the info through all 5 of them.
+        The cookie file stays behind: it is the route that has just failed.
+
+        :param error: The refusal YouTube gave on the last route.
+        :return: True when the request should be repeated.
+        """
+        if not is_bot_check(error) or self._last_resort_route:
+            return False
+        if not self.RU_FALLBACK or not settings.proxies_ru:
+            return False
+        logging.warning(
+            "YouTube asked to sign in on every route, trying the Russian proxies: %s",
+            error,
+        )
+        self._base_options.pop("cookiefile", None)
+        self._yt_dlp.params.pop("cookiefile", None)
+        self._switch_to_ru()  # type: ignore[attr-defined]
         return True
 
     async def _blocked_proxies(self) -> set[str]:
@@ -583,31 +615,42 @@ class YouTubeVideoYdlController(YouTubeClientRotationMixin, YtDlpController):
                     telegram_id=self._telegram_id,
                 )
                 return None
-            if (
-                "Sign in" in str(e)
-                and not self._cookie_fallback
-                and not self._base_options.get("cookiefile")
-            ):
-                self._cookie_fallback = True
-                params = self._yt_dlp.params
-                self._yt_dlp.close()
-                del self._yt_dlp
-                # The default client with the cookies. mweb was here: with the
-                # cookies it gets one 360p file and the rest SABR-only, so the
-                # quality picked in the menu was «Requested format is not
-                # available» through every route, the Russian ones too (prod
-                # 03.12: 40 of ~44 such failures came this way). Checked 04.12:
-                # mweb 1 format, default 27, the picked one downloads in 8 s.
-                params["extractor_args"] = youtube_extractor_args(
-                    YOUTUBE_PLAYER_CLIENTS[0],
-                )
-                self._set_cookies(force_set=self._cookie_fallback)
-                params.pop("proxy")
-                self._yt_dlp = self._create_yt_dlp(params)
-                if self._proxies:
-                    self._set_proxy()
+            if self._retry_with_cookies(e) or self._retry_through_ru(e):
                 return await self.get_video_info(url=url)
             raise
+
+    def _retry_with_cookies(self, error: BaseException) -> bool:
+        """
+        Repeat the request from the server with the cookie file once.
+
+        :param error: The refusal YouTube gave on the last route.
+        :return: True when the request should be repeated.
+        """
+        if (
+            "Sign in" not in str(error)
+            or self._cookie_fallback
+            or self._base_options.get("cookiefile")
+        ):
+            return False
+        self._cookie_fallback = True
+        params = self._yt_dlp.params
+        self._yt_dlp.close()
+        del self._yt_dlp
+        # The default client with the cookies. mweb was here: with the
+        # cookies it gets one 360p file and the rest SABR-only, so the
+        # quality picked in the menu was «Requested format is not
+        # available» through every route, the Russian ones too (prod
+        # 03.12: 40 of ~44 such failures came this way). Checked 04.12:
+        # mweb 1 format, default 27, the picked one downloads in 8 s.
+        params["extractor_args"] = youtube_extractor_args(
+            YOUTUBE_PLAYER_CLIENTS[0],
+        )
+        self._set_cookies(force_set=self._cookie_fallback)
+        params.pop("proxy")
+        self._yt_dlp = self._create_yt_dlp(params)
+        if self._proxies:
+            self._set_proxy()
+        return True
 
     async def download_video(self) -> None:
         """
