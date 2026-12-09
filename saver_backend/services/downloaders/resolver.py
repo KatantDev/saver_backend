@@ -70,6 +70,9 @@ from saver_backend.services.downloaders.x_ydl_source import (
 from saver_backend.services.downloaders.yandex_ymdantic import (
     YmdanticController,
 )
+from saver_backend.services.downloaders.youtube_post_source import (
+    YouTubePostController,
+)
 from saver_backend.services.downloaders.youtube_shorts_ydl_source import (
     YouTubeShortsYdlController,
 )
@@ -518,6 +521,28 @@ class XDetector(Detector):
         if self._host_in(url, *self.MIRROR_HOSTS):
             url = f"https://x.com{urlparse(self._clean_url(url)).path}"
         elif not self._host_in(url, *self.HOSTS):
+            return None
+        return self._match_regex(url)
+
+
+@register_detector()
+class YouTubePostDetector(Detector):
+    """Detector for YouTube community posts: youtube.com/post/<id>."""
+
+    SOURCE = SourceEnum.YOUTUBE_POST
+    CONTROLLER = YouTubePostController
+    HOSTS = (
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+    )
+    REGEX: ClassVar[dict[str, re.Pattern[str]]] = {
+        "post": re.compile(r"^/post/(?P<code>Ug[A-Za-z0-9_-]{20,})/?$"),
+    }
+
+    def match(self, url: str) -> Optional[Resolution]:
+        """Check if the url is a link to a community post."""
+        if not self._host_in(url, *self.HOSTS):
             return None
         return self._match_regex(url)
 
