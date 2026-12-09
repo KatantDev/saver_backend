@@ -357,6 +357,15 @@ class InstagramInstaloaderDetector(Detector):
         return self._match_regex(url)
 
 
+# Phones turn «--» typed in a link into an em dash: youtube.com/shorts/-JtKG—S0Kg
+# is the short -JtKG--S0Kg (prod 05.12). A YouTube id has no other dashes in it.
+EM_DASH = "\u2014"
+
+
+def _youtube_dashes(url: str) -> str:
+    return url.replace(EM_DASH, "--")
+
+
 @register_detector()
 class YouTubeShortsDetector(Detector):
     """Detector for YouTube Shorts."""
@@ -385,7 +394,7 @@ class YouTubeShortsDetector(Detector):
             return None
 
         # Handle full /shorts/ links
-        return self._match_regex(url)
+        return self._match_regex(_youtube_dashes(url))
 
 
 @register_detector()
@@ -552,6 +561,7 @@ class YouTubeVideoDetector(Detector):
         if not self._host_in(url, *self.HOSTS):
             return None
 
+        url = _youtube_dashes(url)
         parsed = urlparse(url if "://" in url else "https://" + url)
         match = self._CODE_RE.search(parsed.query)
         if parsed.query and match:

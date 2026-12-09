@@ -55,6 +55,19 @@ from saver_backend.services.downloaders.resolver import SourceResolver
             "https://www.youtube.com/shorts/lFXhdlfA2yk",
             "lFXhdlfA2yk",
         ),
+        # A phone turned «--» into an em dash (prod 05.12)
+        (
+            "https://youtube.com/shorts/-JtKG\u2014S0Kg?is=Q1WOsJUhJcSk6ph3",
+            SourceEnum.YOUTUBE_SHORTS_YDL,
+            "https://youtube.com/shorts/-JtKG--S0Kg",
+            "-JtKG--S0Kg",
+        ),
+        (
+            "https://www.youtube.com/watch?v=-JtKG\u2014S0Kg&t=3",
+            SourceEnum.YOUTUBE_VIDEO_YDL,
+            "https://youtu.be/-JtKG--S0Kg",
+            "-JtKG--S0Kg",
+        ),
     ],
 )
 def test_resolves_short_and_embed_links(
