@@ -721,6 +721,7 @@ async def on_flac_select(
             SourceEnum.DOUYIN,
             SourceEnum.KWAI,
             SourceEnum.KUAISHOU,
+            SourceEnum.YOUTUBE_POST,
         ],
     ),
 )
