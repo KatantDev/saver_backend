@@ -1,7 +1,9 @@
 import logging
+import re
 import uuid
 from pathlib import Path
 from typing import Any, ClassVar
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -10,6 +12,13 @@ from saver_backend.services.downloaders.schema import PhotoDTO
 from saver_backend.services.downloaders.ydl_source import YtDlpController
 
 PICTURE_TIMEOUT = 30
+SHORT_LINK_TIMEOUT = 15
+# pin.it -> api.pinterest.com/url_shortener/<code>/redirect/ -> /pin/<id>/sent/
+SHORT_LINK_HOPS = 3
+SHORT_LINK_HOSTS = ("pin.it", "www.pin.it")
+PIN_URL_RE = re.compile(
+    r"^https?://(?:[a-z0-9-]+\.)*pinterest\.[a-z.]+/pin/(?:[^/]*--)?(\d+)"
+)
 
 
 class PinterestYdlController(YtDlpController):
@@ -48,11 +57,50 @@ class PinterestYdlController(YtDlpController):
         :return: Dictionary with video information, None when the pin was a
             picture (already sent) or could not be read.
         """
-        info = await super().get_video_info(url)
+        info = await super().get_video_info(await self._pin_url(url))
         if info and not info.get("formats"):
             await self._send_picture(info)
             return None
         return info
+
+    async def _pin_url(self, url: str) -> str:
+        """
+        Turn a pin.it short link into the pin's own link, without loading pages.
+
+        yt-dlp gives pin.it to its generic extractor, which downloads the whole
+        page of the pin (/pin/<id>/sent/?invite_code=...) before the Pinterest
+        extractor reads the pin from the API. Pinterest answered that page with
+        «HTTP Error 429: Too Many Requests» (prod 08.12 17-20 UTC: 22 of 114
+        pin.it links failed, 11 people). Only the redirects are followed here.
+
+        :param url: Link the user sent.
+        :return: https://www.pinterest.com/pin/<id>/, or the link itself when it
+            is not a short link or could not be resolved.
+        """
+        if (urlparse(url).hostname or "").lower() not in SHORT_LINK_HOSTS:
+            return url
+        current = url
+        try:
+            async with self._short_link_client() as client:
+                for _ in range(SHORT_LINK_HOPS):
+                    response = await client.get(current)
+                    location = response.headers.get("location")
+                    if not response.is_redirect or not location:
+                        break
+                    current = urljoin(current, location)
+                    pin = PIN_URL_RE.match(current)
+                    if pin:
+                        return f"https://www.pinterest.com/pin/{pin.group(1)}/"
+        except httpx.HTTPError as e:
+            logging.warning("Pinterest short link %s not resolved: %r", url, e)
+        return url
+
+    def _short_link_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            proxy=self._proxy or None,
+            timeout=SHORT_LINK_TIMEOUT,
+            follow_redirects=False,
+        )
 
     async def _send_picture(self, info: dict[str, Any]) -> None:
         """
