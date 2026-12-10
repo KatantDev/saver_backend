@@ -17,6 +17,11 @@ class VKVideoYdlController(VKAccessMixin, YtDlpController):
     # VK's file servers fail for minutes at a time («The downloaded file is
     # empty», HTTP 500: 7 on prod on 24.11); the same video downloads later
     RETRIES_ON_ERROR: ClassVar[int] = 1
+    # Prod 07-10.12: «HTTP Error 400» from VK's file servers 20 times. Checked
+    # 10.12: for one video 3 of 5 Russian proxies got 400 on every file and
+    # manifest, the server's own address and the other proxies got the file.
+    # After the proxies the last try goes from the server's address.
+    DIRECT_FALLBACK: ClassVar[bool] = True
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the controller with standard yt-dlp parameters for VK Video."""
