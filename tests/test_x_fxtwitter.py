@@ -200,3 +200,69 @@ def test_tweet_with_two_videos_gives_one_video() -> None:
     assert _controller(f"{url}/video/2")._prepare_info(playlist) == {"id": "b"}  # noqa: SLF001
     assert _controller(f"{url}/video/9")._prepare_info(playlist) == {"id": "a"}  # noqa: SLF001
     assert _controller(url)._prepare_info({"id": "c"}) == {"id": "c"}  # noqa: SLF001
+
+
+VX_ANSWER: dict[str, Any] = {
+    "tweetID": "2132497051951013974",
+    "text": "Oh Lord Have Mercy",
+    "user_name": "Unstoppable Dj Cyber",
+    "user_screen_name": "DjcyberMedia",
+    "media_extended": [
+        {
+            "type": "video",
+            "url": "https://video.twimg.com/amplify_video/1/vid/avc1/676x1202/a.mp4",
+            "size": {"width": 676, "height": 1202},
+            "duration_millis": 16833,
+            "thumbnail_url": "https://pbs.twimg.com/thumb.jpg",
+        },
+        {"type": "image", "url": "https://pbs.twimg.com/media/P1.jpg"},
+    ],
+}
+
+
+def test_vxtwitter_answer_gives_the_video_and_photos() -> None:
+    """Prod 15.12: FxTwitter 404, vxTwitter has the tweet."""
+    from saver_backend.services.downloaders.x_ydl_source import (
+        payload_from_vxtwitter,
+    )
+
+    payload = payload_from_vxtwitter(VX_ANSWER)
+    assert payload is not None
+    url = "https://x.com/DjcyberMedia/status/2132497051951013974"
+
+    info = fxtwitter_info(payload, url)
+    assert info is not None
+    assert info["url"].endswith("/676x1202/a.mp4")
+    assert (info["width"], info["height"], info["duration"]) == (676, 1202, 16.833)
+    assert info["title"] == "Oh Lord Have Mercy"
+    assert info["uploader_id"] == "DjcyberMedia"
+    links, _ = fxtwitter_photos(payload, url)
+    assert links == ["https://pbs.twimg.com/media/P1.jpg?name=large"]
+    assert payload_from_vxtwitter({"error": "not found"}) is None
+
+
+@pytest.mark.anyio
+async def test_fxtwitter_404_falls_back_to_vxtwitter() -> None:
+    """FxTwitter's 404 no longer ends with the fixupx link."""
+    import httpx
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.fxtwitter.com":
+            return httpx.Response(404, json={"code": 404})
+        return httpx.Response(200, json=VX_ANSWER)
+
+    real_client = httpx.AsyncClient
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        kwargs.pop("proxy", None)
+        return real_client(transport=httpx.MockTransport(answer), **kwargs)
+
+    controller = _controller("https://x.com/DjcyberMedia/status/2132497051951013974")
+    with patch(
+        "saver_backend.services.downloaders.x_ydl_source.AsyncClient",
+        client,
+    ):
+        payload = await controller._fxtwitter_payload()  # noqa: SLF001
+
+    assert payload is not None
+    assert payload["tweet"]["media"]["videos"][0]["width"] == 676
