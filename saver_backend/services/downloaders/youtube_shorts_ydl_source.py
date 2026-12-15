@@ -12,6 +12,7 @@ from saver_backend.services.downloaders.youtube_video_ydl_source import (
     YOUTUBE_PLAYER_CLIENTS,
     YOUTUBE_SOCKET_TIMEOUT,
     YouTubeClientRotationMixin,
+    is_bot_check,
     is_gone,
     youtube_extractor_args,
 )
@@ -60,6 +61,14 @@ class YouTubeShortsYdlController(YouTubeClientRotationMixin, YtDlpController):
             return await super().get_video_info(url)
         except DownloadError as e:
             await self._note_bot_check(e)
+            # Prod 12-15.12: 550 shorts (195 people) failed with «Sign in to
+            # confirm you're not a bot»; shorts tried 4 of 13 routes, while a
+            # probe found each video on 3-4 of them. Every proxy, the server,
+            # then every Russian proxy.
+            if is_bot_check(e) and (
+                self._next_route(bot_check=True) or self._retry_through_ru(e)
+            ):
+                return await self.get_video_info(url)
             # Through a proxy seen as a Russian address music shorts answer
             # «blocked due to the claimed content»; 6 of 8 such shorts opened
             # from the server (prod 21-23.11)
