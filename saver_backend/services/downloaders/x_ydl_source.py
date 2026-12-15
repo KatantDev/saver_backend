@@ -21,6 +21,10 @@ X_MAX_RESOLUTION = 1080
 # link for the same tweets.
 FXTWITTER_API = "https://api.fxtwitter.com/i/status/{tweet_id}"
 FXTWITTER_USER_AGENT = "Mozilla/5.0 (compatible; saver-bot)"
+# Prod 11-15.12: FxTwitter answered 404 for tweets it gives a minute later
+# (99 times in a day), and the user got the fixupx link. vxTwitter answered
+# every one of them; its answer is turned into FxTwitter's form.
+VXTWITTER_API = "https://api.vxtwitter.com/Twitter/status/{tweet_id}"
 TWEET_ID_RE = re.compile(r"/status/(\d+)")
 VIDEO_INDEX_RE = re.compile(r"/video/(\d+)")
 PHOTO_INDEX_RE = re.compile(r"/photo/(\d+)")
@@ -72,6 +76,47 @@ def fxtwitter_photos(payload: dict[str, Any], url: str) -> tuple[list[str], str]
     if index is not None and index < len(links):
         links = [links[index]]
     return links, (tweet.get("text") or "").strip()
+
+
+def payload_from_vxtwitter(data: dict[str, Any]) -> dict[str, Any] | None:
+    """
+    Turn vxTwitter's answer about a tweet into FxTwitter's form.
+
+    :param data: JSON returned by the vxTwitter API.
+    :return: FxTwitter-like payload, None when the answer is not a tweet.
+    """
+    if not data.get("tweetID"):
+        return None
+    videos, photos = [], []
+    for media in data.get("media_extended") or []:
+        url = media.get("url")
+        if not url:
+            continue
+        size = media.get("size") or {}
+        if media.get("type") in ("video", "gif"):
+            millis = media.get("duration_millis")
+            videos.append(
+                {
+                    "url": url,
+                    "width": size.get("width"),
+                    "height": size.get("height"),
+                    "duration": millis / 1000 if millis else None,
+                    "thumbnail_url": media.get("thumbnail_url"),
+                },
+            )
+        elif media.get("type") == "image":
+            photos.append({"url": url})
+    return {
+        "code": 200,
+        "tweet": {
+            "text": data.get("text") or "",
+            "author": {
+                "name": data.get("user_name"),
+                "screen_name": data.get("user_screen_name"),
+            },
+            "media": {"videos": videos, "photos": photos},
+        },
+    }
 
 
 def fxtwitter_info(payload: dict[str, Any], url: str) -> dict[str, Any] | None:
@@ -183,23 +228,33 @@ class XYdlController(YtDlpController):
             return None
 
     async def _fxtwitter_payload(self) -> dict[str, Any] | None:
-        """FxTwitter's answer about the tweet, None when it did not answer."""
+        """FxTwitter's answer about the tweet, else vxTwitter's; None when neither."""
         tweet_id = tweet_id_of(self._resolution.url)
         if not tweet_id:
             return None
-        try:
-            async with AsyncClient(proxy=self._proxy or None, timeout=20) as client:
-                response = await client.get(
-                    FXTWITTER_API.format(tweet_id=tweet_id),
-                    headers={"User-Agent": FXTWITTER_USER_AGENT},
-                    follow_redirects=True,
-                )
+        async with AsyncClient(
+            proxy=self._proxy or None,
+            timeout=20,
+            headers={"User-Agent": FXTWITTER_USER_AGENT},
+            follow_redirects=True,
+        ) as client:
+            try:
+                response = await client.get(FXTWITTER_API.format(tweet_id=tweet_id))
                 response.raise_for_status()
                 payload: dict[str, Any] = response.json()
-        except (HTTPError, ValueError) as e:
-            logging.warning("FxTwitter did not answer for %s: %s", tweet_id, e)
-            return None
-        return payload
+                return payload
+            except (HTTPError, ValueError) as e:
+                logging.warning("FxTwitter did not answer for %s: %s", tweet_id, e)
+            try:
+                response = await client.get(VXTWITTER_API.format(tweet_id=tweet_id))
+                response.raise_for_status()
+                vx_payload = payload_from_vxtwitter(response.json())
+            except (HTTPError, ValueError) as e:
+                logging.warning("vxTwitter did not answer for %s: %s", tweet_id, e)
+                return None
+        if vx_payload is not None:
+            logging.info("X tweet %s is read from vxTwitter", tweet_id)
+        return vx_payload
 
     async def _info_from_fxtwitter(
         self, payload: dict[str, Any]
