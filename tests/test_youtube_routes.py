@@ -74,7 +74,7 @@ async def test_other_errors_do_not_flag_the_proxy() -> None:
 
 @pytest.mark.anyio
 async def test_request_starts_from_a_proxy_that_is_not_flagged() -> None:
-    """The request does not spend its tries on proxies known to be refused."""
+    """Flagged proxies are tried last, not left out (prod 15.12)."""
     a, b, c = "socks5://a:1", "socks5://b:1", "socks5://c:1"
     future = time.time() + 600
     controller = _controller([a, b, c], {proxy_key(a): future, proxy_key(c): future})
@@ -82,7 +82,7 @@ async def test_request_starts_from_a_proxy_that_is_not_flagged() -> None:
     await controller._prepare_routes()
 
     assert controller._proxy == b
-    assert controller._proxies == []
+    assert controller._proxies == [a, c]
 
 
 @pytest.mark.anyio
@@ -98,14 +98,16 @@ async def test_old_flags_are_forgotten() -> None:
 
 
 @pytest.mark.anyio
-async def test_all_proxies_flagged_goes_from_the_server() -> None:
-    """With every proxy flagged the server's own address is used at once."""
-    a = "socks5://a:1"
-    controller = _controller([a], {proxy_key(a): time.time() + 600})
+async def test_all_proxies_flagged_are_still_tried() -> None:
+    """Prod 15.12: a flagged proxy often gives the next video."""
+    a, b = "socks5://a:1", "socks5://b:1"
+    future = time.time() + 600
+    controller = _controller([a, b], {proxy_key(a): future, proxy_key(b): future})
 
     await controller._prepare_routes()
 
-    assert controller._proxy == ""
+    assert controller._proxy == a
+    assert controller._proxies == [b]
 
 
 def test_routes_go_through_two_proxies_then_the_server() -> None:
@@ -119,6 +121,17 @@ def test_routes_go_through_two_proxies_then_the_server() -> None:
     assert steps == ["socks5://p1:1", "socks5://p2:1", ""]
     assert len(steps) == MAX_PROXY_SWITCHES + 1
     assert controller._next_route() is False
+
+
+def test_bot_check_goes_through_every_proxy_then_the_server() -> None:
+    """Prod 15.12: a video opened on 3-4 of 13 routes, so all are tried."""
+    controller = _controller([f"socks5://p{n}:1" for n in range(6)])
+
+    steps = []
+    while controller._next_route(bot_check=True):
+        steps.append(controller._proxy)
+
+    assert steps == [f"socks5://p{n}:1" for n in range(1, 6)] + [""]
 
 
 def test_menu_size_counts_the_audio_and_original_track_wins() -> None:
@@ -197,3 +210,65 @@ async def test_silent_file_server_is_given_up_on_sooner(shorts: bool) -> None:
     assert params["fragment_retries"] == 3
     assert params["socket_timeout"] == 15
     await controller.close()
+
+
+@pytest.mark.anyio
+async def test_short_with_bot_check_is_taken_from_a_russian_proxy() -> None:
+    """Prod 15.12: a short refused on the proxies and the server opened on ru4."""
+    from unittest.mock import patch
+
+    from saver_backend.services.downloaders.ydl_source import YtDlpController
+    from saver_backend.services.downloaders.youtube_shorts_ydl_source import (
+        YouTubeShortsYdlController,
+    )
+
+    cls = YouTubeShortsYdlController
+    controller: Any = cls.__new__(cls)
+    controller._proxy, *controller._proxies = ["socks5://p0:1", "socks5://p1:1"]
+    controller._yt_dlp = MagicMock(params={})
+    controller._base_options = {}
+    controller._telegram_bot_controller = MagicMock(
+        get_fsm_data=AsyncMock(return_value={}),
+        update_fsm_data=AsyncMock(),
+    )
+
+    def set_proxy() -> None:
+        controller._proxy = controller._proxies.pop(0)
+
+    def go_direct() -> None:
+        controller._proxy = ""
+        controller._proxies = []
+
+    def go_ru() -> None:
+        controller._proxy, *controller._proxies = ["socks5://ru0:1", "socks5://ru4:1"]
+        controller._last_resort_route = True
+
+    controller._set_proxy = set_proxy
+    controller._switch_to_direct = go_direct
+    controller._switch_to_ru = go_ru
+    routes: list[str] = []
+
+    async def info(_self: Any, _url: str) -> dict[str, Any]:
+        routes.append(controller._proxy)
+        if controller._proxy != "socks5://ru4:1":
+            raise BOT_CHECK
+        return {"id": "ccuIXRjsK2s"}
+
+    with (
+        patch.object(YtDlpController, "get_video_info", info),
+        patch(
+            "saver_backend.services.downloaders.youtube_video_ydl_source"
+            ".settings.proxies_ru",
+            ["socks5://ru0:1", "socks5://ru4:1"],
+        ),
+    ):
+        result = await controller.get_video_info("https://youtube.com/shorts/x")
+
+    assert result == {"id": "ccuIXRjsK2s"}
+    assert routes == [
+        "socks5://p0:1",
+        "socks5://p1:1",
+        "",
+        "socks5://ru0:1",
+        "socks5://ru4:1",
+    ]

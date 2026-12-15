@@ -330,7 +330,14 @@ class YouTubeClientRotationMixin:
         }
 
     async def _prepare_routes(self) -> None:
-        """Leave out the proxies YouTube flagged recently; done once per request."""
+        """
+        Try the proxies YouTube flagged recently last; done once per request.
+
+        Prod 15.12: YouTube asked to sign in on most addresses, and which ones
+        differed from video to video (3 test videos opened on 3-4 of 13
+        routes each). A flagged proxy is not left out any more: it often
+        gives the next video.
+        """
         if self._routes_ready:
             return
         self._routes_ready = True
@@ -342,15 +349,12 @@ class YouTubeClientRotationMixin:
         if len(fresh) == len(pool):
             return
         logging.info(
-            "YouTube: %s of %s proxies are flagged, left out",
+            "YouTube: %s of %s proxies are flagged, tried last",
             len(pool) - len(fresh),
             len(pool),
         )
-        if fresh:
-            self._proxies = fresh
-            self._set_proxy()  # type: ignore[attr-defined]
-        elif self.DIRECT_FALLBACK:
-            self._switch_to_direct()  # type: ignore[attr-defined]
+        self._proxies = fresh + [proxy for proxy in pool if proxy not in fresh]
+        self._set_proxy()  # type: ignore[attr-defined]
 
     async def _note_bot_check(self, error: BaseException) -> None:
         """Remember the proxy YouTube has just refused."""
@@ -363,12 +367,15 @@ class YouTubeClientRotationMixin:
             data={proxy_key(self._proxy): time.time() + BLOCKED_PROXY_PAUSE_SECONDS},
         )
 
-    def _next_route(self) -> bool:
+    def _next_route(self, bot_check: bool = False) -> bool:
         """
         Move to another proxy, then to the server's own address.
 
         On the Russian proxies, tried last, only the next Russian proxy is left.
 
+        :param bot_check: YouTube asked to sign in. That answer comes at once,
+            so every proxy is tried, not MAX_PROXY_SWITCHES of them: on 15.12
+            a video opened on 3-4 of 13 routes (prod probe).
         :return: False when the request already goes from the server's address
             or no Russian proxy is left.
         """
@@ -380,7 +387,7 @@ class YouTubeClientRotationMixin:
             # The client stays: the default one gets the files there
             self._set_proxy()  # type: ignore[attr-defined]
             return True
-        if self._proxies and self._route_switches < MAX_PROXY_SWITCHES:
+        if self._proxies and (bot_check or self._route_switches < MAX_PROXY_SWITCHES):
             self._route_switches += 1
             self._set_proxy()  # type: ignore[attr-defined]
         elif self.DIRECT_FALLBACK:
@@ -592,7 +599,7 @@ class YouTubeVideoYdlController(YouTubeClientRotationMixin, YtDlpController):
                     e,
                 )
                 await self._note_bot_check(e)
-                if self._next_route():
+                if self._next_route(bot_check=is_bot_check(e)):
                     return await self.get_video_info(url=url)
             if self._retry_from_server(e):
                 return await self.get_video_info(url=url)
