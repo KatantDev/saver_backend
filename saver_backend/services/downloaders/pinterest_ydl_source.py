@@ -26,6 +26,12 @@ class PinterestYdlController(YtDlpController):
 
     SOURCE: ClassVar[SourceEnum] = SourceEnum.PINTEREST_YDL
     COOKIES: ClassVar[bool] = False
+    # Prod 16.12: 40 pins (24 people) failed with «Unable to download JSON
+    # metadata: HTTP Error 403» on the one route tried; the same pins opened
+    # the next day from the server and every proxy. Another proxy, then the
+    # server's own address.
+    RETRIES_ON_ERROR: ClassVar[int] = 1
+    DIRECT_FALLBACK: ClassVar[bool] = True
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the controller with standard yt-dlp parameters for Pinterest."""

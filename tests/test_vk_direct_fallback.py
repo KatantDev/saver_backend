@@ -5,6 +5,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from yt_dlp.utils import DownloadError
 
+from saver_backend.services.downloaders.pinterest_ydl_source import (
+    PinterestYdlController,
+)
 from saver_backend.services.downloaders.vk_clips_ydl_source import (
     VKClipsYdlController,
 )
@@ -43,9 +46,17 @@ def _controller(cls: type, failures: int) -> Any:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("cls", [VKVideoYdlController, VKClipsYdlController])
+@pytest.mark.parametrize(
+    "cls",
+    [VKVideoYdlController, VKClipsYdlController, PinterestYdlController],
+)
 async def test_file_refused_through_proxies_is_taken_from_the_server(cls: type) -> None:
-    """Prod 10.12: VK answered 400 through two proxies, the server got the file."""
+    """
+    Refused through two proxies, taken from the server.
+
+    Prod 10.12: VK answered 400 through two proxies; prod 16.12: Pinterest
+    answered 403 to 40 pins on the one route it tried.
+    """
     controller = _controller(cls, failures=2)
 
     with patch("saver_backend.services.downloaders.ydl_source.asyncio.sleep"):
