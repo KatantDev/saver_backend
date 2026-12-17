@@ -54,13 +54,19 @@ UPLOAD_ATTEMPTS = 6
 
 
 # An upload that broke on the way and is worth one more try (prod 24-26.11:
-# «Server disconnected», «internal Server Error during file upload»). A timeout
-# is not here: the file may still arrive and would come twice.
+# «Server disconnected», «internal Server Error during file upload»).
+#
+# A timeout is here since 17.12. On 16.12 the Bot API server hung on 251
+# uploads in bursts (11-12, 15 and 19 UTC); 96 of them were small files cut
+# at exactly 180 s, while such a file normally goes in 1-9 s. The fear was
+# that the file still arrives and comes twice, but people did not get it: 84
+# sent the same link again (54 got the video, 27 of them within 5 minutes).
 DROPPED_UPLOAD_HINTS = (
     "server disconnected",
     "failed to send bytes",
     "connection reset",
     "internal server error during file upload",
+    "request timeout error",
 )
 
 
