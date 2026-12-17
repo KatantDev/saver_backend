@@ -262,20 +262,31 @@ async def test_dropped_upload_is_sent_once_more(
 
 
 @pytest.mark.anyio
-async def test_timeout_and_plain_requests_are_not_sent_again(tmp_path: Path) -> None:
-    """After a timeout the file may still arrive; a text has nothing to resend."""
+async def test_hung_upload_is_sent_once_more(tmp_path: Path) -> None:
+    """Prod 16.12: 251 uploads hung; people resent them and got the video."""
     timeout = TelegramNetworkError(method=MagicMock(), message="Request timeout error")
-    make_request = AsyncMock(side_effect=[timeout])
+    response = MagicMock()
+    make_request = AsyncMock(side_effect=[timeout, response])
+
+    result = await RetryAfterMiddleware()(make_request, MagicMock(), _upload(tmp_path))
+
+    assert result is response
+    make_request = AsyncMock(side_effect=[timeout, timeout])
     with pytest.raises(TelegramNetworkError):
         await RetryAfterMiddleware()(make_request, MagicMock(), _upload(tmp_path))
-    assert make_request.await_count == 1
+    assert make_request.await_count == 2
 
-    dropped = TelegramNetworkError(method=MagicMock(), message="Server disconnected")
-    make_request = AsyncMock(side_effect=[dropped])
-    with pytest.raises(TelegramNetworkError):
-        await RetryAfterMiddleware()(
-            make_request,
-            MagicMock(),
-            SendMessage(chat_id=1, text="hi"),
-        )
-    assert make_request.await_count == 1
+
+@pytest.mark.anyio
+async def test_plain_requests_are_not_sent_again() -> None:
+    """A text has nothing to resend."""
+    for message in ("Server disconnected", "Request timeout error"):
+        error = TelegramNetworkError(method=MagicMock(), message=message)
+        make_request = AsyncMock(side_effect=[error])
+        with pytest.raises(TelegramNetworkError):
+            await RetryAfterMiddleware()(
+                make_request,
+                MagicMock(),
+                SendMessage(chat_id=1, text="hi"),
+            )
+        assert make_request.await_count == 1
