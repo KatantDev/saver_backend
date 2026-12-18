@@ -53,6 +53,13 @@ INDOWN_MAX_ATTEMPTS = 6
 # guess (the reset time is unknown) and 64 of 353 such tries on prod on
 # 23.11 went through.
 INDOWN_SPENT_ATTEMPTS = 3
+# httpx timeouts do not cover the SOCKS5 handshake (httpcore reads the proxy's
+# reply without a timeout). A Russian proxy that took the connection and never
+# answered held a request forever: on prod on 18.12 76 such requests filled
+# every slot of the worker and the bot stopped for two hours. So the asking
+# and the file through a proxy each get a deadline of their own.
+INDOWN_ASK_DEADLINE = 60
+PROXY_FILE_DEADLINE = 120
 
 
 # Links to a cache inside some provider's network, e.g.
@@ -345,7 +352,8 @@ class InstagramInDownController(BaseSourceController):
             return
         if not self._proxy_lost_a_file:
             try:
-                await self._stream_to_file(self._client, url, file_path)
+                async with asyncio.timeout(PROXY_FILE_DEADLINE):
+                    await self._stream_to_file(self._client, url, file_path)
                 return
             except Exception as e:
                 # A warning: the file is asked for once more below. The other
@@ -581,29 +589,16 @@ class InstagramInDownController(BaseSourceController):
         await self._init_httpx(proxy)
         if self._client is None:
             return "next"
-        form_fields = await self._get_form_fields(referer_url)
-        if not form_fields:
-            logging.error("Could not fetch CSRF token from indown.io")
-            return "next"
-        referer = form_fields[1]
-        self._client.headers.update({"Referer": referer})
-        payload = {
-            "link": self._normalize_url(original_url),
-            "referer": referer,
-            "locale": "en",
-            "_token": form_fields[0],
-            (form_fields[2] if len(form_fields) > 2 else "e"): (
-                form_fields[3] if len(form_fields) > 3 else "e"
-            ),
-        }
         try:
-            response = await self._client.post(
-                f"{self.BASE_URL}/download", data=payload
+            async with asyncio.timeout(INDOWN_ASK_DEADLINE):
+                html = await self._ask_page(self._client, referer_url, original_url)
+        except TimeoutError:
+            logging.warning(
+                "indown.io did not answer through the proxy in %s s",
+                INDOWN_ASK_DEADLINE,
             )
-            response.raise_for_status()
-            html = response.text
-        except Exception as e:
-            logging.warning("indown.io request failed: %s", type(e).__name__)
+            return "next"
+        if html is None:
             return "next"
 
         self._process_percent(40)
@@ -624,6 +619,43 @@ class InstagramInDownController(BaseSourceController):
             self.cleanup_files(media_items)
             return "failed"
         return "done"
+
+    async def _ask_page(
+        self,
+        client: AsyncClient,
+        referer_url: str,
+        original_url: str,
+    ) -> str | None:
+        """
+        Send the link to indown.io and return its answer page.
+
+        :param client: Client bound to the proxy of this attempt.
+        :param referer_url: indown.io page the form is taken from.
+        :param original_url: Link the user sent.
+        :return: HTML of the answer, None when it could not be asked.
+        """
+        form_fields = await self._get_form_fields(referer_url)
+        if not form_fields:
+            logging.error("Could not fetch CSRF token from indown.io")
+            return None
+        referer = form_fields[1]
+        client.headers.update({"Referer": referer})
+        payload = {
+            "link": self._normalize_url(original_url),
+            "referer": referer,
+            "locale": "en",
+            "_token": form_fields[0],
+            (form_fields[2] if len(form_fields) > 2 else "e"): (
+                form_fields[3] if len(form_fields) > 3 else "e"
+            ),
+        }
+        try:
+            response = await client.post(f"{self.BASE_URL}/download", data=payload)
+            response.raise_for_status()
+        except Exception as e:
+            logging.warning("indown.io request failed: %s", type(e).__name__)
+            return None
+        return response.text
 
     async def _indown_routes(self) -> list[str | None]:
         """

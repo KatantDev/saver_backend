@@ -64,6 +64,9 @@ async def test_limit_page_moves_to_the_next_proxy() -> None:
         source, proxy, url, sid
     )
     source._get_form_fields = AsyncMock(return_value=["t", "r", "z", "z"])  # noqa: SLF001
+    source._ask_page = lambda client, ref, url: InstagramInDownController._ask_page(  # noqa: SLF001
+        source, client, ref, url
+    )
     source._mark_exhausted = AsyncMock()  # noqa: SLF001
     source._send_media_result = AsyncMock()  # noqa: SLF001
     source._is_story = MagicMock(return_value=False)  # noqa: SLF001
