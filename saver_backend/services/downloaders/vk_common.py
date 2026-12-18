@@ -54,6 +54,9 @@ TAG_RE = re.compile(r"<[^>]+>")
 SIZE_CHECK_MIN_DURATION = 20 * 60
 SIZE_CHECK_MIN_HEIGHT = 720
 SIZE_CHECK_TIMEOUT = 6
+# The SOCKS5 handshake has no timeout in httpcore, so the sizes are asked
+# under one deadline: a silent Russian proxy must not hold the request.
+SIZE_CHECK_DEADLINE = 15
 
 
 def is_plain_file(format_info: dict[str, Any]) -> bool:
@@ -106,7 +109,11 @@ async def fill_plain_file_sizes(
             if response.status_code < httpx.codes.BAD_REQUEST and size:
                 fmt["filesize"] = size
 
-        await asyncio.gather(*(measure(fmt) for fmt in unknown))
+        try:
+            async with asyncio.timeout(SIZE_CHECK_DEADLINE):
+                await asyncio.gather(*(measure(fmt) for fmt in unknown))
+        except TimeoutError:
+            logging.warning("File sizes were not given in %s s", SIZE_CHECK_DEADLINE)
 
     too_big = [
         fmt.get("format_id")

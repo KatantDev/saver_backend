@@ -31,6 +31,14 @@ from saver_backend.tkq import broker
 HANDED_OVER_SOURCES = frozenset({SourceEnum.YOUTUBE_VIDEO_YDL, SourceEnum.OK_YDL})
 
 
+# A worker runs at most 100 tasks at a time, and a task that never ends keeps
+# its place for good. On prod on 18.12 76 Instagram requests hung on a silent
+# SOCKS proxy and the bot stopped taking links for two hours. The deadlines are
+# far above real work: a 2 GB upload alone may take about 35 minutes.
+SAVE_VIDEO_DEADLINE = 60 * 60
+VIDEO_INFO_DEADLINE = 15 * 60
+
+
 async def _record_failure(
     db: DatabaseState,
     mark: failure_log.FailureMark,
@@ -68,7 +76,7 @@ async def _record_failure(
         logging.warning("Could not record failed request %s: %s", resolution.url, error)
 
 
-@broker.task()
+@broker.task(timeout=SAVE_VIDEO_DEADLINE)
 async def save_video(
     resolution: Resolution,
     telegram_id: int,
@@ -281,7 +289,7 @@ async def _answer_no_formats(
     )
 
 
-@broker.task()
+@broker.task(timeout=VIDEO_INFO_DEADLINE)
 async def get_video_info(  # noqa: PLR0911
     resolution: Resolution,
     telegram_id: int,
