@@ -944,6 +944,13 @@ class GenericYdlDetector(Detector):
     _SPOTLIGHT_RE: ClassVar[re.Pattern[str]] = re.compile(
         r"^/(?:@[^/]+/)?(?:spotlight|o)/(?P<code>[A-Za-z0-9_-]{20,})/?$",
     )
+    # Prod 07-21.12: 25 links «not supported». Since December the share
+    # button's short link leads to one snap of a public story,
+    # /@user/<snap id>; /add/<user>/<snap id> is the same snap.
+    _STORY_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"^/(?:@(?P<user>[A-Za-z0-9._-]+)|add/(?P<add_user>[A-Za-z0-9._-]+))"
+        r"/(?P<code>[A-Za-z0-9_-]{20,})/?$",
+    )
     REGEX: ClassVar[dict[str, re.Pattern[str]]] = {
         "twitch_clip": re.compile(r"^/[^/]+/clip/(?P<code>[A-Za-z0-9_-]+)/?$"),
         "twitch_video": re.compile(r"^/videos/(?P<code>\d+)/?$"),
@@ -989,7 +996,7 @@ class GenericYdlDetector(Detector):
     def _match_snapchat(self, path: str) -> Optional[Resolution]:
         spotlight = self._SPOTLIGHT_RE.match(path)
         if not spotlight:
-            return None
+            return self._match_snapchat_story(path)
         code = spotlight.group("code")
         # yt-dlp's Snapchat extractor takes /spotlight/<id> and fails («Unable
         # to extract next.js data», 03.12); with a user name in the address
@@ -999,6 +1006,18 @@ class GenericYdlDetector(Detector):
             source=self.SOURCE,
             url=f"https://www.snapchat.com/@snapchat/spotlight/{code}",
             metadata={"type": "snapchat_spotlight", "code": code},
+        )
+
+    def _match_snapchat_story(self, path: str) -> Optional[Resolution]:
+        story = self._STORY_RE.match(path)
+        if not story:
+            return None
+        user = story.group("user") or story.group("add_user")
+        code = story.group("code")
+        return Resolution(
+            source=self.SOURCE,
+            url=f"https://www.snapchat.com/@{user}/{code}",
+            metadata={"type": "snapchat_story", "code": code, "user": user},
         )
 
 
