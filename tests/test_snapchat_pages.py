@@ -38,7 +38,7 @@ def _ld(data: dict[str, Any]) -> str:
 SPOTLIGHT_PAGE = _ld({"@type": "ProfilePage", "name": "x"}) + _ld(
     {
         "@type": "VideoObject",
-        "name": "Ash",
+        "name": "Crew Celebrates Moon Flyby",
         "contentUrl": "https://cf-st.sc-cdn.net/a/spot.27.IRZXSOY?mo=Gm",
         "mainEntityOfPage": {
             "@type": "ItemPage",
@@ -148,12 +148,13 @@ async def test_yt_dlp_gets_the_file_not_the_page() -> None:
     assert info["id"] == SNAP
     assert info["ext"] == "mp4"
     assert info["title"] == "Story by @jack_gentry"
+    assert info["original_url"] == page_url
     await controller.close()
 
 
 @pytest.mark.anyio
-async def test_spotlight_caption_names_the_author() -> None:
-    """The file address says nothing; the page names who made the video."""
+async def test_spotlight_caption_names_the_video() -> None:
+    """Dev 21.12: the caption had the file's code and linked to the file."""
     page_url = f"https://www.snapchat.com/@snapchat/spotlight/{SPOTLIGHT}"
     controller = _controller(
         page_url, {"type": "snapchat_spotlight", "code": SPOTLIGHT}
@@ -165,8 +166,9 @@ async def test_spotlight_caption_names_the_author() -> None:
     ):
         info = await controller.get_video_info(url=page_url)
     assert info is not None
-    assert info["title"] == "Spotlight by Ash"
+    assert info["title"] == "Crew Celebrates Moon Flyby"
     assert info["id"] == SPOTLIGHT
+    assert info["original_url"] == page_url
     await controller.close()
 
 

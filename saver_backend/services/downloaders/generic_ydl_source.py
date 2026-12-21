@@ -54,8 +54,8 @@ class GenericYdlController(YtDlpController):
             format_spec=params["format"],
         )
 
-    # The author's name from the Spotlight page, for the caption
-    _snapchat_author: str = ""
+    # The name of the video on the Spotlight page, for the caption
+    _snapchat_name: str = ""
 
     @property
     def _is_snapchat(self) -> bool:
@@ -101,7 +101,7 @@ class GenericYdlController(YtDlpController):
         video = spotlight_video(page, code)
         if not video:
             return None
-        self._snapchat_author = str(video.get("name") or "").strip()
+        self._snapchat_name = str(video.get("name") or "").strip()
         return str(video["contentUrl"])
 
     def _prepare_info(self, info_dict: dict[str, Any]) -> dict[str, Any]:
@@ -121,12 +121,14 @@ class GenericYdlController(YtDlpController):
         info_dict["video_ext"] = "mp4"
         for thumbnail in info_dict.get("thumbnails") or []:
             thumbnail["ext"] = "jpg"
-        # The file address has its own code; the snap's keeps the cache apart
+        # The file address has its own code; the snap's keeps the cache apart,
+        # and the caption's link leads to the snap, not to the file
         info_dict["id"] = self._resolution.metadata["code"]
+        info_dict["original_url"] = self._resolution.url
         if self._resolution.metadata["type"] == SNAPCHAT_STORY:
             title = f"Story by @{self._resolution.metadata['user']}"
-        elif self._snapchat_author:
-            title = f"Spotlight by {self._snapchat_author}"
+        elif self._snapchat_name:
+            title = self._snapchat_name
         else:
             author = SNAPCHAT_AUTHOR_RE.search(str(info_dict.get("title") or ""))
             title = (
@@ -144,7 +146,7 @@ def spotlight_video(page: str, code: str) -> dict[str, Any] | None:
     :param page: HTML of the page.
     :param code: The Spotlight id.
     :return: Its schema.org VideoObject (contentUrl is the file, name the
-        author), None when the page has no video.
+        video's name), None when the page has no video.
     """
     videos: list[dict[str, Any]] = []
     for found in LD_JSON_RE.finditer(page):
