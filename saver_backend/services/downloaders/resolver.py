@@ -79,6 +79,7 @@ from saver_backend.services.downloaders.youtube_shorts_ydl_source import (
 from saver_backend.services.downloaders.youtube_video_ydl_source import (
     YouTubeVideoYdlController,
 )
+from saver_backend.services.glued_links import first_link
 
 
 class Detector(ABC):
@@ -224,10 +225,22 @@ class TikTokDetector(Detector):
         "short": re.compile(r"^/(?:t/)?(?P<code>[A-Za-z0-9_-]+)/?$"),
     }
 
+    # A letter typed after a short link: vt.tiktok.com/<code>/l (3 on 15-22.12)
+    _SHORT_TAIL_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"^/(?:t/)?(?P<code>[A-Za-z0-9_-]+)/[^/]{1,3}$",
+    )
+    _SHORT_HOSTS = ("vm.tiktok.com", "vt.tiktok.com")
+
     def match(self, url: str) -> Optional[Resolution]:
         if not self._host_in(url, *self.HOSTS):
             return None
-        return self._match_regex(url)
+        resolution = self._match_regex(url)
+        if resolution is None and self._host_in(url, *self._SHORT_HOSTS):
+            parsed = urlparse(self._clean_url(url))
+            tail = self._SHORT_TAIL_RE.match(parsed.path)
+            if tail:
+                return self._match_regex(f"https://{parsed.netloc}/{tail['code']}/")
+        return resolution
 
 
 @register_detector()
@@ -265,11 +278,22 @@ class InstagramInDownDetector(Detector):
     _SHARED_RE: ClassVar[re.Pattern[str]] = re.compile(r"^/s/([A-Za-z0-9_=-]+)/?$")
     _HIGHLIGHT_RE: ClassVar[re.Pattern[str]] = re.compile(r"^highlight:(\d+)$")
 
+    # instagram.com/video/<code>/ of the share button opens the reel
+    _VIDEO_RE: ClassVar[re.Pattern[str]] = re.compile(r"^/video/([A-Za-z0-9_-]+)/?$")
+    # A query glued to the path without «?»: /reel/<code>/bqrl=<...>
+    _PATH_QUERY_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"^(?P<path>/(?:[^/]+/)?(?:reels?|p|tv|video)/[A-Za-z0-9_-]+)/[^/]*=[^/]*$",
+    )
+
     def match(self, url: str) -> Optional[Resolution]:
         if not self._host_in(url, *self.HOSTS):
             return None
         parsed = urlparse(self._clean_url(url))
-        tv = self._TV_RE.match(parsed.path)
+        glued = self._PATH_QUERY_RE.match(parsed.path)
+        if glued:
+            parsed = parsed._replace(path=glued["path"] + "/")
+            url = parsed.geturl()
+        tv = self._TV_RE.match(parsed.path) or self._VIDEO_RE.match(parsed.path)
         if tv:
             url = f"https://www.instagram.com/reel/{tv.group(1)}/"
         shared = self._SHARED_RE.match(parsed.path)
@@ -1275,7 +1299,7 @@ class SourceResolver:
         :return: Resolution if the url is a valid url for the detector, None otherwise.
         """
         url_match = self._URL_RE.search(text)
-        url = url_match.group(1) if url_match else text
+        url = first_link(url_match.group(1)) if url_match else text
         for detector in self._detectors.values():
             res = detector.match(url)
             if res is not None:

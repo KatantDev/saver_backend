@@ -29,6 +29,7 @@ import httpx
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import RequestException
 
+from saver_backend.services.glued_links import first_link
 from saver_backend.settings import settings
 
 YANDEX_VIDEO_RE = re.compile(
@@ -88,7 +89,7 @@ def wrapped_link(text: str) -> str | None:
     found = URL_RE.search(text or "")
     if not found:
         return None
-    url = found.group(0)
+    url = first_link(found.group(0))
     if any(
         pattern.match(url)
         for pattern in (
