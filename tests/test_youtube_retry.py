@@ -27,6 +27,7 @@ def _source(retries: int, fetch_results: list[object]) -> MagicMock:
     source._resolution.url = "https://youtu.be/x"  # noqa: SLF001
     source.send_video_from_cache = AsyncMock(return_value=False)
     source._fetch_and_send = AsyncMock(side_effect=fetch_results)  # noqa: SLF001
+    source._next_ru_for_file.return_value = False  # noqa: SLF001
     return source
 
 
@@ -292,3 +293,88 @@ def test_flagged_russian_proxy_hands_over_to_the_next() -> None:
     assert sorted(tried) == sorted(ru)
     source._switch_to_direct.assert_not_called()  # noqa: SLF001
     source._next_player_client.assert_not_called()  # noqa: SLF001
+
+
+def _on_russian_proxies(fetch_results: list[object], proxies: list[str]) -> MagicMock:
+    source = _source(retries=1, fetch_results=fetch_results)
+    source.DIRECT_FALLBACK = True
+    source.RU_FALLBACK = True
+    source._proxy = "socks5://p:1"  # noqa: SLF001
+    source._proxies = []  # noqa: SLF001
+    source._last_resort_route = False  # noqa: SLF001
+
+    def switch_to_ru() -> None:
+        source._proxy, *source._proxies = proxies  # noqa: SLF001
+        source._last_resort_route = True  # noqa: SLF001
+
+    def set_proxy() -> None:
+        source._proxy = source._proxies.pop(0)  # noqa: SLF001
+
+    source._switch_to_ru.side_effect = switch_to_ru  # noqa: SLF001
+    source._set_proxy.side_effect = set_proxy  # noqa: SLF001
+    source._next_ru_for_file = (  # noqa: SLF001
+        lambda error: YtDlpController._next_ru_for_file(source, error)  # noqa: SLF001
+    )
+    return source
+
+
+FILE_REFUSED = "ERROR: unable to download video data: HTTP Error 403: Forbidden"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", [FILE_TIMEOUT, FILE_REFUSED])
+async def test_file_lost_on_a_russian_proxy_goes_through_the_next(failure: str) -> None:
+    """Prod 23-25.12: 274 downloads ended on one Russian proxy of five."""
+    source = _on_russian_proxies(
+        [DownloadError(FILE_TIMEOUT), DownloadError(failure), None],
+        ["socks5://ru1:1", "socks5://ru2:1"],
+    )
+
+    with (
+        patch.object(ydl_source, "RETRY_PAUSE_SECONDS", 0),
+        patch.object(settings, "proxies_ru", ["socks5://ru1:1", "socks5://ru2:1"]),
+    ):
+        await YtDlpController.download_video(source)
+
+    assert source._fetch_and_send.await_count == 3  # noqa: SLF001
+    assert source._proxy == "socks5://ru2:1"  # noqa: SLF001
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("proxies", "tries"),
+    [(["socks5://ru1:1"], 2), ([f"socks5://ru{n}:1" for n in range(5)], 4)],
+)
+async def test_russian_proxies_for_a_file_are_limited(
+    proxies: list[str],
+    tries: int,
+) -> None:
+    """Three Russian proxies at most, fewer when there are no more."""
+    source = _on_russian_proxies([DownloadError(FILE_TIMEOUT)] * 9, proxies)
+
+    with (
+        patch.object(ydl_source, "RETRY_PAUSE_SECONDS", 0),
+        patch.object(settings, "proxies_ru", proxies),
+        pytest.raises(DownloadError, match="Read timed out"),
+    ):
+        await YtDlpController.download_video(source)
+
+    assert source._fetch_and_send.await_count == tries  # noqa: SLF001
+
+
+@pytest.mark.anyio
+async def test_other_errors_on_a_russian_proxy_are_final() -> None:
+    """Only a lost file is asked for again, not a refused quality."""
+    source = _on_russian_proxies(
+        [DownloadError(FILE_TIMEOUT), DownloadError("Requested format is not")],
+        ["socks5://ru1:1", "socks5://ru2:1"],
+    )
+
+    with (
+        patch.object(ydl_source, "RETRY_PAUSE_SECONDS", 0),
+        patch.object(settings, "proxies_ru", ["socks5://ru1:1", "socks5://ru2:1"]),
+        pytest.raises(DownloadError, match="Requested format"),
+    ):
+        await YtDlpController.download_video(source)
+
+    assert source._fetch_and_send.await_count == 2  # noqa: SLF001

@@ -69,6 +69,8 @@ class YouTubeShortsYdlController(YouTubeClientRotationMixin, YtDlpController):
                 self._next_route(bot_check=True) or self._retry_through_ru(e)
             ):
                 return await self.get_video_info(url)
+            if self._retry_without_embed(e):
+                return await self.get_video_info(url)
             # Through a proxy seen as a Russian address music shorts answer
             # «blocked due to the claimed content»; 6 of 8 such shorts opened
             # from the server (prod 21-23.11)
