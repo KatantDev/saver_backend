@@ -41,6 +41,12 @@ YOUTUBE_PLAYER_CLIENTS: tuple[tuple[str, ...], ...] = (
 BOT_CHECK_TEXT = "Sign in to confirm"
 # What it answers for an age-restricted video, through any address.
 AGE_CHECK_TEXT = "confirm your age"
+# What it answers to the embedded player (web_embedded) when the owner turned
+# embedding off; the same video plays for the default client. Prod 17-24.12:
+# 36 videos and shorts were answered «private or deleted» this way, when the
+# route that came last had the embedded client.
+EMBED_REFUSAL_TEXT = "playback on other websites has been disabled"
+EMBEDDED_CLIENT = "web_embedded"
 # How long a flagged proxy is left out for YouTube. On prod YouTube flags ~3
 # proxies an hour (8-9 in the evening), so with 3 hours all 7 were left out
 # most of the day, and a probe (04.12) found 4 of the 7 paused proxies
@@ -214,6 +220,11 @@ def is_bot_check(error: BaseException) -> bool:
     return BOT_CHECK_TEXT in text and AGE_CHECK_TEXT not in text
 
 
+def is_embed_refusal(error: BaseException) -> bool:
+    """Whether only the embedded player was refused, not the video itself."""
+    return EMBED_REFUSAL_TEXT in str(error).lower()
+
+
 def is_age_restricted(error: BaseException) -> bool:
     """Whether YouTube gives the video only to a signed-in adult account."""
     return AGE_CHECK_TEXT in str(error)
@@ -245,6 +256,28 @@ class YouTubeClientRotationMixin:
         self._client_index = (self._client_index + 1) % len(YOUTUBE_PLAYER_CLIENTS)
         clients = YOUTUBE_PLAYER_CLIENTS[self._client_index]
         self._yt_dlp.params["extractor_args"] = youtube_extractor_args(clients)
+
+    def _retry_without_embed(self, error: BaseException) -> bool:
+        """
+        Repeat the request on the same route with the default client.
+
+        :param error: The refusal YouTube gave on the last route.
+        :return: True when the request should be repeated.
+        """
+        if not is_embed_refusal(error):
+            return False
+        youtube_args = self._yt_dlp.params.get("extractor_args", {}).get("youtube", {})
+        if EMBEDDED_CLIENT not in youtube_args.get("player_client", []):
+            return False
+        logging.warning(
+            "YouTube refused the embedded player, trying the default client: %s",
+            error,
+        )
+        self._client_index = 0
+        self._yt_dlp.params["extractor_args"] = youtube_extractor_args(
+            YOUTUBE_PLAYER_CLIENTS[0],
+        )
+        return True
 
     def _switch_proxy_for_retry(self) -> None:
         # The client stays: another one has other format ids («Requested
@@ -601,6 +634,8 @@ class YouTubeVideoYdlController(YouTubeClientRotationMixin, YtDlpController):
                 await self._note_bot_check(e)
                 if self._next_route(bot_check=is_bot_check(e)):
                     return await self.get_video_info(url=url)
+            if self._retry_without_embed(e):
+                return await self.get_video_info(url=url)
             if self._retry_from_server(e):
                 return await self.get_video_info(url=url)
             if await self._answer_region_blocked(e, url):
