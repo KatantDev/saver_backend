@@ -120,6 +120,17 @@ class VKAPIController(YtDlpController):
             return []
 
     async def _update_yt_dlp_format(self, video_url: str) -> None:
+        """
+        Pick the format of one video of the post.
+
+        :param video_url: Link of the video.
+        """
+        # The format picked for the previous video of the post stays in yt-dlp,
+        # and a video without it is refused before its formats are read (prod
+        # 25.12: 16 videos of one post, «Requested format is not available»)
+        self._yt_dlp.format_selector = self._yt_dlp.build_format_selector(
+            format_spec=self._yt_dlp.params["format"],
+        )
         info_dict = await super().get_video_info(video_url)
         if not info_dict:
             return

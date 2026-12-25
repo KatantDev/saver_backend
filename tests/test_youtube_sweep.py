@@ -561,3 +561,68 @@ async def test_age_check_does_not_go_to_the_russian_proxies() -> None:
 
     assert result is None
     controller._create_yt_dlp.assert_not_called()
+
+
+EMBED = DownloadError(
+    "ERROR: [youtube] zJGr0aOpupY: Video unavailable. Playback on other websites "
+    "has been disabled by the video owner",
+)
+
+
+def _on_embedded_client(controller: Any) -> None:
+    controller._client_index = 1
+    controller._yt_dlp.params["extractor_args"] = {
+        "youtube": {"player_client": ["web_embedded"]},
+    }
+
+
+@pytest.mark.anyio
+async def test_embed_refusal_is_retried_with_the_default_client() -> None:
+    """Prod 17-24.12: 36 playable videos were answered «private or deleted»."""
+    controller = _youtube(YouTubeVideoYdlController, "socks5://nl")
+    _on_embedded_client(controller)
+    info = {"id": "zJGr0aOpupY", "ext": "mp4", "formats": []}
+    controller._yt_dlp.extract_info = MagicMock(side_effect=[EMBED, info])
+
+    result = await controller.get_video_info("https://youtu.be/zJGr0aOpupY")
+
+    assert result == info
+    assert controller._proxy == "socks5://nl"
+    youtube_args = controller._yt_dlp.params["extractor_args"]["youtube"]
+    assert youtube_args["player_client"] == list(YOUTUBE_PLAYER_CLIENTS[0])
+    send = controller._telegram_bot_controller.send_content_not_found_error
+    send.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_short_embed_refusal_is_retried_with_the_default_client() -> None:
+    """The same for shorts: the last route had the embedded client."""
+    controller = _youtube(YouTubeShortsYdlController, "socks5://ru")
+    _on_embedded_client(controller)
+    info = {"id": "zJGr0aOpupY", "ext": "mp4", "formats": []}
+    base = AsyncMock(side_effect=[EMBED, info])
+
+    with patch.object(YtDlpController, "get_video_info", base):
+        result = await controller.get_video_info("https://youtube.com/shorts/x")
+
+    assert result == info
+    assert controller._proxy == "socks5://ru"
+    send = controller._telegram_bot_controller.send_content_not_found_error
+    send.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_embed_refusal_on_the_default_client_is_not_repeated() -> None:
+    """The default client refused too: no loop, the usual answers follow."""
+    controller = _youtube(YouTubeVideoYdlController, "")
+    controller._yt_dlp.params["extractor_args"] = {
+        "youtube": {"player_client": ["default"]},
+    }
+    controller._yt_dlp.extract_info = MagicMock(side_effect=EMBED)
+
+    result = await controller.get_video_info("https://youtu.be/zJGr0aOpupY")
+
+    assert result is None
+    assert controller._yt_dlp.extract_info.call_count == 1
+    send = controller._telegram_bot_controller.send_content_not_found_error
+    send.assert_awaited_once()
