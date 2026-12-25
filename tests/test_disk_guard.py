@@ -93,6 +93,7 @@ async def test_too_large_download_answers_file_too_large(tmp_path: Path) -> None
     source._yt_dlp.process_info = MagicMock(  # noqa: SLF001
         side_effect=FileTooLargeError(3859 * MB),
     )
+    source._download_in_thread = source._yt_dlp.process_info  # noqa: SLF001
     source._telegram_bot_controller.send_file_too_large = AsyncMock()  # noqa: SLF001
     source._send_error_message = AsyncMock()  # noqa: SLF001
     source._send_video = AsyncMock()  # noqa: SLF001

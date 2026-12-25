@@ -21,6 +21,10 @@ class IPAddressBlockedError(DownloaderError):
     """Exception for ip address blocked."""
 
 
+class DownloadStoppedError(Exception):
+    """The request is over, its download in the thread has to stop."""
+
+
 class FileTooLargeError(DownloaderError):
     """The file is over Telegram's upload limit, the download is stopped."""
 
