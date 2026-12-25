@@ -159,7 +159,6 @@ async def test_split_stream_menu_joins_audio_to_the_chosen_quality(
 
     picked = _controller(url, format_id=formats[0].format_id)
     file_path = await _download(picked, url)
-    await picked.close()
 
     probe = subprocess.run(  # noqa: S603 - fixed arguments, no user input
         [
@@ -177,6 +176,9 @@ async def test_split_stream_menu_joins_audio_to_the_chosen_quality(
         check=True,
     )
     assert sorted(probe.stdout.split()) == ["audio", "video"]
+    # Closing deletes what is left of the request
+    await picked.close()
+    assert not file_path.exists()
 
 
 @pytest.mark.anyio

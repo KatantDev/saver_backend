@@ -18,6 +18,7 @@ from saver_backend.services.consts import (
 )
 from saver_backend.services.downloaders.base_source import BaseSourceController
 from saver_backend.services.downloaders.exceptions import (
+    DownloadStoppedError,
     FileTooLargeError,
     IPAddressBlockedError,
     VideoInfoNotSetError,
@@ -114,6 +115,8 @@ class YtDlpController(BaseSourceController, ABC):
     RU_FALLBACK: ClassVar[bool] = False
     # Set on the Russian proxy try: no other route is left after it
     _last_resort_route: bool = False
+    # Set when the request is over: a download still running in its thread stops
+    _closed: bool = False
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -163,8 +166,16 @@ class YtDlpController(BaseSourceController, ABC):
         self._yt_dlp = self._create_yt_dlp(self._base_options)
 
     async def close(self) -> None:
-        """Close the HTTP client."""
+        """
+        Close the HTTP client and delete what the request left on disk.
+
+        Prod 22-25.12: 62 GB of files were waiting for the 72-hour cleanup,
+        20-30 GB a day. Half were video streams of YouTube downloads whose
+        audio failed, the rest whole files of requests over the time limit.
+        """
+        self._closed = True
         self._yt_dlp.close()
+        self._remove_partial_files()
 
     def _create_yt_dlp(self, params: dict[str, Any]) -> yt_dlp.YoutubeDL:
         if hasattr(self, "_yt_dlp"):
@@ -372,7 +383,7 @@ class YtDlpController(BaseSourceController, ABC):
         self._bytes_by_file = {}
 
         try:
-            await asyncio.to_thread(self._yt_dlp.process_info, info_dict)
+            await asyncio.to_thread(self._download_in_thread, info_dict)
         except FileTooLargeError as e:
             logging.error(
                 "The file of %s is over Telegram's limit, download stopped: %s",
@@ -431,6 +442,21 @@ class YtDlpController(BaseSourceController, ABC):
         )
         self.cleanup_files([self._video])
 
+    def _download_in_thread(self, info_dict: dict[str, Any]) -> None:
+        """
+        Download the file; runs in a thread.
+
+        The time limit of the task cancels the request but not its thread,
+        which went on for hours and left a file nobody waits for.
+
+        :param info_dict: The dictionary from yt_dlp.extract_info.
+        """
+        try:
+            self._yt_dlp.process_info(info_dict)
+        finally:
+            if self._closed:
+                self._remove_partial_files()
+
     def _remove_partial_files(self) -> None:
         """
         Delete what a stopped download left on disk.
@@ -468,7 +494,9 @@ class YtDlpController(BaseSourceController, ABC):
             raise FileTooLargeError(size)
 
     def _progress_hook(self, d: Dict[str, Any]) -> None:
-        """Report download progress and stop a download that is too large."""
+        """Report download progress, stop a too large or abandoned download."""
+        if self._closed is True:
+            raise DownloadStoppedError
         if d["status"] == "downloading":
             self._check_size(d)
             total_bytes = d.get("total_bytes") or d.get("total_bytes_estimate")
