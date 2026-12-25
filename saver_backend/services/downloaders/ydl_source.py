@@ -79,6 +79,17 @@ CONNECTION_FAILURE_HINTS = (
 MAX_CONNECTION_RETRIES = 2
 
 
+# Other Russian proxies tried when the file did not come through the first one.
+# Prod 23-25.12: all 274 downloads lost on the file ended on a single Russian
+# proxy (95 s in the median); 25 of the 87 sent again within an hour came.
+MAX_RU_FILE_RETRIES = 2
+
+
+def is_file_refusal(error: BaseException) -> bool:
+    """Whether the file server answered the file request with an HTTP error."""
+    return "unable to download video data" in str(error).lower()
+
+
 def is_file_failure(error: BaseException) -> bool:
     """
     Whether the video info was read but its file could not be downloaded.
@@ -244,6 +255,7 @@ class YtDlpController(BaseSourceController, ABC):
         ru_fallback = direct_fallback and self.RU_FALLBACK and bool(settings.proxies_ru)
         attempts += int(direct_fallback) + int(ru_fallback)
         attempt = 0
+        ru_file_retries = 0
         while True:
             last_attempt = attempt == attempts - 1
             try:
@@ -253,6 +265,12 @@ class YtDlpController(BaseSourceController, ABC):
                 return
             except DownloadError as e:
                 if last_attempt:
+                    if ru_file_retries < MAX_RU_FILE_RETRIES and self._next_ru_for_file(
+                        e
+                    ):
+                        ru_file_retries += 1
+                        await asyncio.sleep(RETRY_PAUSE_SECONDS)
+                        continue
                     raise
                 # A file server that times out on one route times out on the
                 # others too: straight to the Russian proxies, without waiting
@@ -304,6 +322,27 @@ class YtDlpController(BaseSourceController, ABC):
         self._yt_dlp = self._create_yt_dlp(
             {**self._yt_dlp.params, "proxy": self._proxy}
         )
+
+    def _next_ru_for_file(self, error: BaseException) -> bool:
+        """
+        Take the next Russian proxy when the file did not come through this one.
+
+        :param error: What yt-dlp said about the file.
+        :return: True when the download should be repeated.
+        """
+        if not self._last_resort_route or not self._proxies:
+            return False
+        if not is_file_failure(error) and not is_file_refusal(error):
+            return False
+        logging.warning(
+            "[%s] the file of %s did not come through a Russian proxy,"
+            " trying the next one: %s",
+            self.SOURCE.value,
+            self._resolution.url,
+            error,
+        )
+        self._set_proxy()
+        return True
 
     def _switch_proxy_for_retry(self) -> None:
         """Take the next proxy, or a fresh yt-dlp session if none are left."""
