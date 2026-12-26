@@ -23,15 +23,19 @@ from saver_backend.entities.enums import (
 )
 from saver_backend.entities.resolution import Resolution
 from saver_backend.services.downloaders.schema import VideoDTO, VideoTheatreDTO
+from saver_backend.services.downloaders.youtube_playlist_source import playlist_url
 from saver_backend.services.failure_log import host_of
 from saver_backend.services.i18n import gettext as _
 from saver_backend.settings import settings
 from saver_backend.task_manager.tasks import (
+    get_playlist_page,
     get_video_info,
     save_video,
 )
 from saver_backend.telegram_bot.filters.source import SourceFilter
 from saver_backend.telegram_bot.keyboards.callback import (
+    PlaylistPageCallback,
+    PlaylistVideoCallback,
     VideoEpisodesCallback,
     VideoFormatCallback,
     VideoLanguageCallback,
@@ -179,26 +183,116 @@ async def show_video_info(
     if not message.from_user:
         return
 
-    data = await state.get_data()
-    previous_message_id = data.get("quality_selection_message_id")
-
-    if previous_message_id:
-        try:
-            await bot.edit_message_reply_markup(
-                chat_id=message.from_user.id,
-                message_id=previous_message_id,
-                reply_markup=None,
-            )
-        except TelegramBadRequest:
-            pass
-        finally:
-            await state.clear()
+    await _close_quality_menu(state, bot, message.from_user.id)
 
     processing_message = await message.reply(_("get video info"))
 
     await get_video_info.kiq(
         resolution=resolution,
         telegram_id=message.from_user.id,
+        processing_message_id=processing_message.message_id,
+    )
+
+
+async def _close_quality_menu(state: FSMContext, bot: Bot, user_id: int) -> None:
+    """
+    Take the buttons off the user's open quality menu and forget it.
+
+    :param state: FSM context.
+    :param bot: Bot instance.
+    :param user_id: Telegram ID of the user.
+    """
+    data = await state.get_data()
+    previous_message_id = data.get("quality_selection_message_id")
+    if not previous_message_id:
+        return
+    try:
+        await bot.edit_message_reply_markup(
+            chat_id=user_id,
+            message_id=previous_message_id,
+            reply_markup=None,
+        )
+    except TelegramBadRequest:
+        pass
+    finally:
+        await state.clear()
+
+
+@download_router.message(SourceFilter(sources=[SourceEnum.YOUTUBE_PLAYLIST]))
+async def show_playlist(message: Message, resolution: Resolution) -> None:
+    """
+    Answer a YouTube playlist link with the menu of its videos.
+
+    :param message: Message with the link.
+    :param resolution: Resolution of the playlist.
+    """
+    if not message.from_user:
+        return
+    processing_message = await message.reply(_("get playlist info"))
+    await get_playlist_page.kiq(
+        resolution=resolution,
+        telegram_id=message.from_user.id,
+        message_id=processing_message.message_id,
+    )
+
+
+@download_router.callback_query(PlaylistPageCallback.filter())
+async def on_playlist_page(
+    query: CallbackQuery,
+    callback_data: PlaylistPageCallback,
+) -> None:
+    """
+    Show another page of a playlist menu in the same message.
+
+    :param query: The callback query.
+    :param callback_data: Playlist id and the page.
+    """
+    await query.answer()
+    if not isinstance(query.message, Message):
+        return
+    list_id = callback_data.list_id
+    await get_playlist_page.kiq(
+        resolution=Resolution(
+            source=SourceEnum.YOUTUBE_PLAYLIST,
+            url=playlist_url(list_id),
+            metadata={"type": "playlist", "code": list_id},
+        ),
+        telegram_id=query.from_user.id,
+        message_id=query.message.message_id,
+        page=callback_data.page,
+    )
+
+
+@download_router.callback_query(PlaylistVideoCallback.filter())
+async def on_playlist_video(
+    query: CallbackQuery,
+    callback_data: PlaylistVideoCallback,
+    state: FSMContext,
+    bot: Bot,
+) -> None:
+    """
+    Go on with a video picked in a playlist menu as if its link was sent.
+
+    The menu stays, so more videos can be picked from it.
+
+    :param query: The callback query.
+    :param callback_data: Id of the video.
+    :param state: FSM context.
+    :param bot: Bot instance.
+    """
+    await query.answer()
+    if not isinstance(query.message, Message):
+        return
+    video_id = callback_data.video_id
+    await _close_quality_menu(state, bot, query.from_user.id)
+    processing_message = await query.message.answer(_("get video info"))
+    await get_video_info.kiq(
+        resolution=Resolution(
+            source=SourceEnum.YOUTUBE_VIDEO_YDL,
+            url=f"https://youtu.be/{video_id}",
+            metadata={"type": "short", "code": video_id},
+        ),
+        telegram_id=query.from_user.id,
         processing_message_id=processing_message.message_id,
     )
 

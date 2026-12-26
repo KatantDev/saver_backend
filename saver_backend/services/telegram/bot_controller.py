@@ -1,4 +1,5 @@
 import asyncio
+import html
 import json
 import logging
 import os
@@ -7,7 +8,7 @@ import time
 import uuid
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Awaitable, Sequence, cast
+from typing import TYPE_CHECKING, Any, Awaitable, Sequence, cast
 
 import aiohttp
 from aiogram import Bot, Dispatcher
@@ -75,6 +76,11 @@ from saver_backend.telegram_bot.middlewares.user import (
     UserI18nMiddleware,
     UserMiddleware,
 )
+
+if TYPE_CHECKING:
+    from saver_backend.services.downloaders.youtube_playlist_source import (
+        PlaylistPage,
+    )
 
 _LANGUAGE: ContextVar[str | None] = ContextVar("bot_language", default=None)
 _LAST_MESSAGE_ID: ContextVar[int | None] = ContextVar(
@@ -1908,6 +1914,53 @@ class TelegramBotController:
             message_id=message_id,
             chat_id=telegram_id,
             text=_("video is live", locale=language or self.language),
+        )
+        await self._send(coro)
+
+    async def edit_playlist_page(
+        self,
+        telegram_id: int,
+        message_id: int,
+        page: "PlaylistPage",
+        language: str | None = None,
+    ) -> None:
+        """
+        Turn the «processing» message into the menu of a playlist page.
+
+        :param telegram_id: Telegram ID of the user.
+        :param message_id: The «processing» message or the menu itself.
+        :param page: The playlist page.
+        :param language: Language for the message.
+        """
+        locale = language or self.language
+        if not page.entries:
+            mark_failed("playlist_empty")
+            coro = self._bot.edit_message_text(
+                chat_id=telegram_id,
+                message_id=message_id,
+                text=_("playlist empty", locale=locale),
+            )
+            await self._send(coro)
+            return
+        if page.pages:
+            details = _("playlist details", locale=locale).format(
+                count=page.count,
+                page=page.page + 1,
+                pages=page.pages,
+            )
+        else:
+            details = _("playlist details mix", locale=locale).format(
+                page=page.page + 1,
+            )
+        text = _("playlist menu", locale=locale).format(
+            title=html.escape(page.title),
+            details=details,
+        )
+        coro = self._bot.edit_message_text(
+            chat_id=telegram_id,
+            message_id=message_id,
+            text=text,
+            reply_markup=inline.get_playlist_keyboard(page, locale),
         )
         await self._send(coro)
 
