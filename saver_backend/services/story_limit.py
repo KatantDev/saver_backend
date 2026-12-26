@@ -8,8 +8,10 @@ day per proxy that everybody shares. The 99th percentile of all users is about
 scripts.
 """
 
+import html
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from redis.asyncio import Redis
@@ -86,3 +88,57 @@ def wait_parts(seconds: int) -> tuple[int, int]:
     """
     minutes = -(-seconds // 60)
     return divmod(minutes, 60)
+
+
+# The daily report of who reached the limit (Bulat 26.12: «we need to see how
+# many users reach the limit») goes to the team chat Saver [DEV] at 10:00 Almaty
+REPORT_TIMEZONE = timezone(timedelta(hours=5))
+REPORT_MAX_USERS = 20
+
+
+def report_period(now: datetime) -> tuple[datetime, datetime]:
+    """
+    The previous day in Almaty time.
+
+    :param now: Current time with a time zone.
+    :return: Start and end of the day, the end excluded.
+    """
+    today = now.astimezone(REPORT_TIMEZONE).replace(
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    return today - timedelta(days=1), today
+
+
+def report_text(
+    day: datetime,
+    rows: list[tuple[int, str | None, str | None, int]],
+) -> str:
+    """
+    Text of the daily report: who reached the story limit and how often.
+
+    :param day: The day of the report.
+    :param rows: (telegram_id, username, first_name, refusals), most first.
+    :return: HTML text for Telegram.
+    """
+    head = f"Saver, лимит сторис Instagram ({STORY_LIMIT} в сутки), {day:%d.%m}"
+    if not rows:
+        return f"{head}: никто не упёрся."
+    total = sum(row[3] for row in rows)
+    lines = [head, f"Упёрлись: {len(rows)} польз., отказов всего {total}."]
+    for telegram_id, username, first_name, refusals in rows[:REPORT_MAX_USERS]:
+        if username:
+            who = f"@{html.escape(username)} ({telegram_id})"
+        elif first_name:
+            who = f"{html.escape(first_name)} ({telegram_id})"
+        else:
+            who = str(telegram_id)
+        lines.append(f"- {who}: {refusals} отказов")
+    rest = rows[REPORT_MAX_USERS:]
+    if rest:
+        lines.append(
+            f"и ещё {len(rest)} польз., {sum(row[3] for row in rest)} отказов",
+        )
+    return "\n".join(lines)

@@ -1847,6 +1847,16 @@ class TelegramBotController:
         )
         await self._send(coro)
 
+    async def send_report(self, chat_id: int, text: str) -> None:
+        """
+        Send a service report to a team chat; a refusal is only logged.
+
+        :param chat_id: The chat.
+        :param text: HTML text.
+        """
+        coro = self._bot.send_message(chat_id=chat_id, text=text)
+        await self._send(coro)
+
     async def send_admin_message(self, text: str) -> None:
         """
         Send a service message to the admin chat.
