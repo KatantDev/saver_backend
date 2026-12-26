@@ -201,3 +201,12 @@ msgstr "‹ Back"
 
 msgid "playlist next"
 msgstr "Next ›"
+
+msgid "story limit reached"
+msgstr "You've reached today's limit for Instagram stories: up to {limit} a day. Try again in {wait}. Instagram videos, reels and posts still download as usual."
+
+msgid "wait hours minutes"
+msgstr "{hours} h {minutes} min"
+
+msgid "wait minutes"
+msgstr "{minutes} min"

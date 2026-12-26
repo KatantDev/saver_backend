@@ -121,4 +121,12 @@ msgid "playlist prev"
 msgstr ""
 
 msgid "playlist next"
+
+msgid "story limit reached"
+msgstr ""
+
+msgid "wait hours minutes"
+msgstr ""
+
+msgid "wait minutes"
 msgstr ""
