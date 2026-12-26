@@ -32,8 +32,10 @@ from curl_cffi.requests.exceptions import RequestException
 from saver_backend.services.glued_links import first_link
 from saver_backend.settings import settings
 
+# The host may carry a prefix of the app the search was opened from:
+# tel.yandex.ru, twitter.yandex.com.tr, fb.yandex.com.tr (12 links on 12-26.12)
 YANDEX_VIDEO_RE = re.compile(
-    r"^https?://(?:www\.|m\.)?(?:yandex\.(?:ru|kz|uz|by|com|com\.tr)|ya\.ru)"
+    r"^https?://(?:[a-z0-9-]+\.)?(?:yandex\.(?:ru|kz|uz|by|com|com\.tr)|ya\.ru)"
     r"/video/(?:touch/)?preview/\d+",
     re.IGNORECASE,
 )
