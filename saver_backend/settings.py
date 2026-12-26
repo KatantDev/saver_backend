@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     telegram_filename_sufix: str = " [@saver]"
     subscription_channels: list[str] = ["channel_username"]
     admin_chat_id: int = -4816121008
+    # Team chat Saver [DEV]: the daily report of the Instagram story limit.
+    # Sent from prod only; the bot has to be a member of the chat.
+    story_limit_report_chat_id: int = -1003077723312
     instagram_account: str = "username:password"
     # Authenticator app secret of the Instagram account, used to pass 2FA on login
     instagram_totp_secret: Optional[str] = None
