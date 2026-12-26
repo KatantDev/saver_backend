@@ -27,6 +27,16 @@ GOOGLE_RESULT = (
         (YANDEX, YANDEX),
         (f"look {YANDEX_TOUCH}", YANDEX_TOUCH),
         ("https://ya.ru/video/preview/123", "https://ya.ru/video/preview/123"),
+        (
+            "https://tel.yandex.ru/video/touch/preview/17781135006911330621",
+            "https://tel.yandex.ru/video/touch/preview/17781135006911330621",
+        ),
+        (
+            "https://fb.yandex.com.tr/video/touch/preview/6930340526822860225?noreask=1",
+            "https://fb.yandex.com.tr/video/touch/preview/6930340526822860225?noreask=1",
+        ),
+        ("https://yandex.ru.example.com/video/preview/123", None),
+        ("https://notyandex.ru/video/preview/123", None),
         (SHARE, SHARE),
         (IG_SHARE, IG_SHARE),
         (

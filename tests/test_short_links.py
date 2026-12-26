@@ -137,6 +137,12 @@ def test_ignores_pages_without_video_id(url: str) -> None:
             "-217731003_456239960",
         ),
         (
+            "https://vkvideo.ru/@ofnews/clip-38514064_456266708",
+            SourceEnum.VK_CLIPS_YDL,
+            "https://vkvideo.ru/clip-38514064_456266708",
+            "-38514064_456266708",
+        ),
+        (
             "https://fixupx.com/pigstube_/status/2123884336277848075",
             SourceEnum.X_YDL,
             "https://x.com/pigstube_/status/2123884336277848075",
