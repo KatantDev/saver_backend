@@ -444,9 +444,9 @@ class VKClipsDetector(Detector):
 
     _CODE_RE: ClassVar[re.Pattern[str]] = re.compile(r"clip-?\d+_\d+")
     # /clips/club217731003/feed/clip-217731003_456239960,
-    # vkvideo.ru/search/clip-219504596_456240085
+    # vkvideo.ru/search/clip-219504596_456240085, vkvideo.ru/@ofnews/clip-1_2
     _FEED_RE: ClassVar[re.Pattern[str]] = re.compile(
-        r"^/(?:clips|search)/(?:.*/)?(clip-?\d+_\d+)/?$",
+        r"^/(?:clips|search|@[\w.-]+)/(?:.*/)?(clip-?\d+_\d+)/?$",
     )
     # A clip opened over a page: vk.ru/club?z=clip/owner-1/-1_2?tracker=...
     _OPENED_CLIP_RE: ClassVar[re.Pattern[str]] = re.compile(
