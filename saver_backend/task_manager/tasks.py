@@ -8,7 +8,7 @@ from taskiq import TaskiqDepends
 
 from saver_backend.entities.enums import ContentTypeEnum, SourceEnum
 from saver_backend.entities.resolution import Resolution
-from saver_backend.services import failure_log
+from saver_backend.services import failure_log, story_limit
 from saver_backend.services.cleanup.clear_old import CleanupService
 from saver_backend.services.downloaders.exceptions import (
     HostedElsewhereError,
@@ -76,6 +76,54 @@ async def _record_failure(
         logging.warning("Could not record failed request %s: %s", resolution.url, error)
 
 
+async def _over_story_limit(
+    state: SaverState,
+    db: DatabaseState,
+    resolution: Resolution,
+    telegram_id: int,
+    inline_query_id: str | None = None,
+) -> bool:
+    """
+    Refuse an Instagram story over the user's daily limit.
+
+    The refusal is answered at once, without indown.io, and kept in
+    failed_request with the reason story_limit for the daily report.
+
+    :param state: The application state.
+    :param db: The database state.
+    :param resolution: The link.
+    :param telegram_id: Telegram ID of the user.
+    :param inline_query_id: The inline query to answer, if the link came inline.
+    :return: True when the request was refused.
+    """
+    if not story_limit.is_story(resolution):
+        return False
+    bot = state.telegram_bot_controller
+    wait = await bot.take_story_slot(telegram_id)
+    if not wait:
+        return False
+    logging.info(
+        "Story limit reached: user_id=%s, %s s left; %s",
+        telegram_id,
+        wait,
+        resolution.url,
+    )
+    mark = failure_log.start()
+    user = await db.user_dao.get_by_id(telegram_id=telegram_id)
+    language = "ru" if user and user.lang == "ru" else "en"
+    if inline_query_id:
+        # First reason wins: the inline error would record «inline_error»
+        mark.reason = "story_limit"
+        await bot.answer_inline_query_error(
+            inline_query_id,
+            error_text=bot.story_limit_text(wait, language),
+        )
+    else:
+        await bot.send_story_limit(telegram_id, wait, language)
+    await _record_failure(db, mark, resolution, telegram_id, "story_limit")
+    return True
+
+
 @broker.task(timeout=SAVE_VIDEO_DEADLINE)
 async def save_video(
     resolution: Resolution,
@@ -100,6 +148,8 @@ async def save_video(
     logging.info("Resolving controller for %s, user_id=%s", resolution, telegram_id)
     yt_dlp_controller = state.source_resolver.get_controller(resolution)
     if yt_dlp_controller is None:
+        return
+    if await _over_story_limit(state, db, resolution, telegram_id):
         return
 
     # Sending start downloading message
@@ -176,6 +226,10 @@ async def process_inline_query(
     )
     controller_class = state.source_resolver.get_controller(resolution)
     if not controller_class:
+        return
+    if await _over_story_limit(
+        state, db, resolution, telegram_id, inline_query_id=inline_query_id
+    ):
         return
     logging.info(
         "[inline] Getting controller for %s; user_id=%s",
