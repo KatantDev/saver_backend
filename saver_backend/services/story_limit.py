@@ -90,8 +90,7 @@ def wait_parts(seconds: int) -> tuple[int, int]:
     return divmod(minutes, 60)
 
 
-# The daily report of who reached the limit (Bulat 26.12: «we need to see how
-# many users reach the limit») goes to the team chat Saver [DEV] at 10:00 Almaty
+# The daily report of who reached the limit goes to the team chat at 10:00 Almaty
 REPORT_TIMEZONE = timezone(timedelta(hours=5))
 REPORT_MAX_USERS = 20
 
