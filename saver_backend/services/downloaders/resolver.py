@@ -70,6 +70,10 @@ from saver_backend.services.downloaders.x_ydl_source import (
 from saver_backend.services.downloaders.yandex_ymdantic import (
     YmdanticController,
 )
+from saver_backend.services.downloaders.youtube_playlist_source import (
+    YouTubePlaylistController,
+    playlist_url,
+)
 from saver_backend.services.downloaders.youtube_post_source import (
     YouTubePostController,
 )
@@ -623,6 +627,48 @@ class YouTubeVideoDetector(Detector):
             url = f"https://youtu.be/{mix.group(1)}"
 
         return self._match_regex(url)
+
+
+@register_detector()
+class YouTubePlaylistDetector(Detector):
+    """
+    Detector for YouTube playlists, mixes and albums of YouTube Music.
+
+    A link with a video in it (watch?v=..&list=..) stays a link to that video:
+    the video detector goes first. A mix built from one video is that video too.
+    """
+
+    SOURCE = SourceEnum.YOUTUBE_PLAYLIST
+    CONTROLLER = YouTubePlaylistController
+    HOSTS = (
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+    )
+    REGEX: ClassVar[dict[str, re.Pattern[str]]] = {}
+
+    _LIST_RE: ClassVar[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
+    _PATHS: ClassVar[tuple[str, ...]] = ("/playlist", "/watch")
+
+    def match(self, url: str) -> Optional[Resolution]:
+        if not self._host_in(url, *self.HOSTS):
+            return None
+        url = _youtube_dashes(url)
+        parsed = urlparse(url if "://" in url else "https://" + url)
+        if parsed.path.rstrip("/") not in self._PATHS:
+            return None
+        query = parse_qs(parsed.query)
+        if query.get("v"):
+            return None
+        list_id = (query.get("list") or [""])[0]
+        if not self._LIST_RE.match(list_id):
+            return None
+        return Resolution(
+            source=self.SOURCE,
+            url=playlist_url(list_id),
+            metadata={"type": "playlist", "code": list_id},
+        )
 
 
 @register_detector()

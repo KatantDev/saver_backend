@@ -6,10 +6,17 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from saver_backend.entities.enums import ContentTypeEnum
 from saver_backend.entities.enums import KeyboardBacksEnum as Back
 from saver_backend.services.downloaders.schema import EpisodeDTO, FormatDTO, SeasonDTO
+from saver_backend.services.downloaders.youtube_playlist_source import (
+    PAGE_SIZE,
+    PlaylistEntry,
+    PlaylistPage,
+)
 from saver_backend.services.i18n import gettext as _
 from saver_backend.settings import settings
 from saver_backend.telegram_bot.keyboards.callback import (
     CHECK_SUBSCRIPTIONS,
+    PlaylistPageCallback,
+    PlaylistVideoCallback,
     VideoEpisodesCallback,
     VideoFormatCallback,
     VideoLanguageCallback,
@@ -284,4 +291,69 @@ def get_hq_keyboard(item_id: str) -> InlineKeyboardMarkup:
     )
     builder.adjust(1)
 
+    return builder.as_markup()
+
+
+# A button shows ~30-40 characters on a phone; longer titles are cut
+_PLAYLIST_BUTTON_LENGTH = 60
+# Telegram refuses callback data over 64 bytes
+_CALLBACK_DATA_LIMIT = 64
+
+
+def _duration_text(seconds: int | None) -> str:
+    if not seconds:
+        return ""
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def playlist_button_text(number: int, entry: PlaylistEntry) -> str:
+    """
+    Text of a video button: number, title and length.
+
+    :param number: Number of the video in the playlist, from 1.
+    :param entry: The video.
+    :return: Button text no longer than _PLAYLIST_BUTTON_LENGTH.
+    """
+    duration = _duration_text(entry.duration)
+    tail = f" · {duration}" if duration else ""
+    head = f"{number}. "
+    room = _PLAYLIST_BUTTON_LENGTH - len(head) - len(tail)
+    title = " ".join(entry.title.split())
+    if len(title) > room:
+        title = title[: room - 1].rstrip() + "…"
+    return f"{head}{title}{tail}"
+
+
+def get_playlist_keyboard(page: PlaylistPage) -> InlineKeyboardMarkup:
+    """
+    Get the menu of a playlist page: a button per video and page buttons.
+
+    :param page: The playlist page.
+    :return: Keyboard.
+    """
+    builder = InlineKeyboardBuilder()
+    for index, entry in enumerate(page.entries):
+        builder.button(
+            text=playlist_button_text(page.page * PAGE_SIZE + index + 1, entry),
+            callback_data=PlaylistVideoCallback(video_id=entry.video_id),
+        )
+    sizes = [1] * len(page.entries)
+    nav = []
+    if page.page > 0:
+        nav.append((_("playlist prev"), page.page - 1))
+    if page.has_next:
+        nav.append((_("playlist next"), page.page + 1))
+    for text, number in nav:
+        data = PlaylistPageCallback(list_id=page.list_id, page=number).pack()
+        if len(data.encode()) > _CALLBACK_DATA_LIMIT:
+            continue
+        builder.button(text=text, callback_data=data)
+        sizes.append(1)
+    if len(sizes) > len(page.entries) + 1:
+        sizes = [*sizes[: len(page.entries)], 2]
+    builder.adjust(*sizes)
     return builder.as_markup()
