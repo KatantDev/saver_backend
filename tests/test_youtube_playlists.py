@@ -287,3 +287,18 @@ def test_playlist_menu_counts_as_a_result() -> None:
     assert delivery._is_result(menu) is True  # noqa: SLF001
     assert delivery._is_result(plain) is False  # noqa: SLF001
     assert failure_log.outcome(failure_log.FailureMark(delivered=True)) is None
+
+
+def test_page_buttons_speak_the_users_language() -> None:
+    """Dev 26.12: English page buttons under a Russian menu."""
+    page = playlist_page(_flat(164, _ids(11)), LIST, 1)
+    seen: list[str | None] = []
+
+    def gettext(text: str, **kwargs: Any) -> str:
+        seen.append(kwargs.get("locale"))
+        return text
+
+    with patch.object(inline, "_", gettext):
+        inline.get_playlist_keyboard(page, "ru")
+
+    assert seen == ["ru", "ru"]

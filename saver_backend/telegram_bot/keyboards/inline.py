@@ -328,11 +328,16 @@ def playlist_button_text(number: int, entry: PlaylistEntry) -> str:
     return f"{head}{title}{tail}"
 
 
-def get_playlist_keyboard(page: PlaylistPage) -> InlineKeyboardMarkup:
+def get_playlist_keyboard(
+    page: PlaylistPage,
+    locale: str | None = None,
+) -> InlineKeyboardMarkup:
     """
     Get the menu of a playlist page: a button per video and page buttons.
 
     :param page: The playlist page.
+    :param locale: Language of the user: the menu is built in the worker,
+        where the user's language is not the current one.
     :return: Keyboard.
     """
     builder = InlineKeyboardBuilder()
@@ -344,9 +349,9 @@ def get_playlist_keyboard(page: PlaylistPage) -> InlineKeyboardMarkup:
     sizes = [1] * len(page.entries)
     nav = []
     if page.page > 0:
-        nav.append((_("playlist prev"), page.page - 1))
+        nav.append((_("playlist prev", locale=locale), page.page - 1))
     if page.has_next:
-        nav.append((_("playlist next"), page.page + 1))
+        nav.append((_("playlist next", locale=locale), page.page + 1))
     for text, number in nav:
         data = PlaylistPageCallback(list_id=page.list_id, page=number).pack()
         if len(data.encode()) > _CALLBACK_DATA_LIMIT:

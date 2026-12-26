@@ -1960,7 +1960,7 @@ class TelegramBotController:
             chat_id=telegram_id,
             message_id=message_id,
             text=text,
-            reply_markup=inline.get_playlist_keyboard(page),
+            reply_markup=inline.get_playlist_keyboard(page, locale),
         )
         await self._send(coro)
 
