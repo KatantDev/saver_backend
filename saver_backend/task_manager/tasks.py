@@ -2,6 +2,7 @@ import asyncio
 import html
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from taskiq import TaskiqDepends
@@ -24,6 +25,7 @@ from saver_backend.services.downloaders.schema import (
     is_live_error,
     is_live_stream,
 )
+from saver_backend.settings import settings
 from saver_backend.task_manager.state import DatabaseState, SaverState
 from saver_backend.tkq import broker
 
@@ -545,6 +547,36 @@ async def cleanup_old_files_task(
 
     service = CleanupService()
     await service.cleanup()
+
+
+@broker.task(
+    schedule=[{"cron": "0 5 * * *"}],  # 10:00 Almaty
+)
+async def story_limit_report_task(
+    state: SaverState = TaskiqDepends(),
+    db: DatabaseState = TaskiqDepends(),
+) -> None:
+    """
+    Send the team chat who reached the Instagram story limit yesterday.
+
+    Only prod sends it: the dev bot would repeat it with its own users.
+
+    :param state: The application state.
+    :param db: The database state.
+    """
+    if settings.environment != "prod":
+        logging.info("Story limit report is sent from prod only")
+        return
+    start, end = story_limit.report_period(datetime.now(UTC))
+    rows = await db.failed_request_dao.get_users_by_reason(
+        "story_limit",
+        created_after=start,
+        created_before=end,
+    )
+    await state.telegram_bot_controller.send_report(
+        chat_id=settings.story_limit_report_chat_id,
+        text=story_limit.report_text(start, rows),
+    )
 
 
 @broker.task(
