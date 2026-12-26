@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiogram.utils.i18n import I18n
+from babel.messages.mofile import write_mo
+from babel.messages.pofile import read_po
 from redis.asyncio import ConnectionPool, Redis
 
 from saver_backend.entities.enums import InstagramContentTypeEnum, SourceEnum
@@ -116,11 +118,23 @@ def test_wait_is_rounded_up_to_a_minute(seconds: int, parts: tuple[int, int]) ->
         ),
     ],
 )
-def test_limit_text_in_the_users_language(locale: str, seconds: int, text: str) -> None:
+def test_limit_text_in_the_users_language(
+    locale: str,
+    seconds: int,
+    text: str,
+    tmp_path: Path,
+) -> None:
     """The text agreed on 26.12, with the wait of this user."""
     controller = MagicMock(spec=TelegramBotController)
     controller.language = locale
-    i18n = I18n(path=LOCALES, default_locale="en", domain="messages")
+    # CI has no compiled catalogs: the .po files are compiled here
+    for language in ("en", "ru"):
+        folder = tmp_path / language / "LC_MESSAGES"
+        folder.mkdir(parents=True)
+        source = LOCALES / language / "LC_MESSAGES" / "messages.po"
+        with source.open("rb") as po, (folder / "messages.mo").open("wb") as mo:
+            write_mo(mo, read_po(po))
+    i18n = I18n(path=tmp_path, default_locale="en", domain="messages")
 
     with i18n.context():
         result = TelegramBotController.story_limit_text(controller, seconds, locale)
