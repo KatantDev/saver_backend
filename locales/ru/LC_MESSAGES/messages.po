@@ -180,3 +180,24 @@ msgstr "Видео слишком длинное: даже в самом низ�
 
 msgid "post without media"
 msgstr "В этой записи нет фото, видео и музыки: скачивать нечего."
+
+msgid "get playlist info"
+msgstr "Загружаем список видео плейлиста."
+
+msgid "playlist menu"
+msgstr "<b>{title}</b>\n{details}\n\nВыберите видео, чтобы скачать его."
+
+msgid "playlist details"
+msgstr "Видео: {count}. Страница {page} из {pages}."
+
+msgid "playlist details mix"
+msgstr "Страница {page}."
+
+msgid "playlist empty"
+msgstr "В этом плейлисте нет видео, которые можно скачать."
+
+msgid "playlist prev"
+msgstr "‹ Назад"
+
+msgid "playlist next"
+msgstr "Далее ›"

@@ -417,6 +417,65 @@ async def get_video_info(  # noqa: PLR0911
         await _record_failure(db, mark, resolution, telegram_id, "video_info")
 
 
+@broker.task(timeout=VIDEO_INFO_DEADLINE)
+async def get_playlist_page(
+    resolution: Resolution,
+    telegram_id: int,
+    message_id: int,
+    page: int = 0,
+    state: SaverState = TaskiqDepends(),
+    db: DatabaseState = TaskiqDepends(),
+) -> None:
+    """
+    Show a page of a YouTube playlist as a menu of its videos.
+
+    The «processing» message (or the menu, for another page) is edited into
+    the page; a video picked there goes on as a link to that video.
+
+    :param resolution: Resolution of the playlist.
+    :param telegram_id: The user's Telegram ID.
+    :param message_id: The message to turn into the menu.
+    :param page: Page number from 0.
+    :param state: The application state.
+    :param db: The database state.
+    """
+    controller_class = state.source_resolver.get_controller(resolution)
+    if controller_class is None:
+        logging.error("Not found controller for %s", resolution)
+        return
+    controller = controller_class(
+        resolution=resolution,
+        telegram_bot_controller=state.telegram_bot_controller,
+        telegram_id=telegram_id,
+        user_dao=db.user_dao,
+        history_dao=db.history_dao,
+        cache_dao=db.cache_dao,
+        message_id=message_id,
+    )
+    await controller.set_user_language()
+    mark = failure_log.start()
+    try:
+        try:
+            playlist = await controller.get_page(page)  # type: ignore[attr-defined]
+        except Exception as error:
+            logging.exception(error)
+            await state.telegram_bot_controller.edit_failed_video_info(
+                telegram_id=telegram_id,
+                message_id=message_id,
+            )
+            return
+        finally:
+            await controller.close()
+        if playlist is not None:
+            await state.telegram_bot_controller.edit_playlist_page(
+                telegram_id=telegram_id,
+                message_id=message_id,
+                page=playlist,
+            )
+    finally:
+        await _record_failure(db, mark, resolution, telegram_id, "playlist")
+
+
 @broker.task(
     schedule=[{"cron": "*/10 * * * *"}],  # Every 10 minutes
 )

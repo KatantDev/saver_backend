@@ -180,3 +180,24 @@ msgstr "The video is too long: even the lowest quality is over 2 GB, and Telegra
 
 msgid "post without media"
 msgstr "This post has no photos, videos or music: there is nothing to download."
+
+msgid "get playlist info"
+msgstr "Getting the playlist videos."
+
+msgid "playlist menu"
+msgstr "<b>{title}</b>\n{details}\n\nPick a video to download it."
+
+msgid "playlist details"
+msgstr "Videos: {count}. Page {page} of {pages}."
+
+msgid "playlist details mix"
+msgstr "Page {page}."
+
+msgid "playlist empty"
+msgstr "This playlist has no videos that can be downloaded."
+
+msgid "playlist prev"
+msgstr "‹ Back"
+
+msgid "playlist next"
+msgstr "Next ›"

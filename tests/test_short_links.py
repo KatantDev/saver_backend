@@ -195,8 +195,6 @@ def test_resolves_shapes_that_were_answered_not_supported(
         "https://vk.ru/album-122802848_236432361",
         "https://fixupx.com/pigstube_",
         "https://www.facebook.com/share/p/18cZyfHoC2/",
-        "https://youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
-        "https://youtube.com/playlist?list=RDEMc9FbyB7dAJ5Hxk8JEFbyBQ&playnext=1",
     ],
 )
 def test_pages_without_one_video_stay_unsupported(url: str) -> None:
@@ -288,3 +286,15 @@ def test_strange_access_key_is_dropped() -> None:
         "https://vkvideo.ru/video-1_2?list=a%20b%3Cscript%3E",
     )
     assert resolution.url == "https://vkvideo.ru/video-1_2"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
+        "https://youtube.com/playlist?list=RDEMc9FbyB7dAJ5Hxk8JEFbyBQ&playnext=1",
+    ],
+)
+def test_playlists_and_mixes_get_the_playlist_menu(url: str) -> None:
+    """Since 26.12 a playlist or a mix is a menu of its videos."""
+    assert SourceResolver().resolve(url).source == SourceEnum.YOUTUBE_PLAYLIST
