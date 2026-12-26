@@ -47,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from saver_backend.db.models.cache_model import CacheModel
 from saver_backend.entities.enums import ContentTypeEnum
+from saver_backend.services import story_limit
 from saver_backend.services.consts import TELEGRAM_UPLOAD_LIMIT_BYTES
 from saver_backend.services.downloaders.schema import (
     AudioDTO,
@@ -1787,6 +1788,62 @@ class TelegramBotController:
                 "error downloading",
                 locale=language or self.language,
             ).format(url=resolution_url),
+        )
+        await self._send(coro)
+
+    async def take_story_slot(self, telegram_id: int) -> int:
+        """
+        Count an Instagram story request of the user against the daily limit.
+
+        :param telegram_id: Telegram ID of the user.
+        :return: 0 when the request may go on, else seconds until it may.
+        """
+        try:
+            return await story_limit.take_story_slot(self._redis, telegram_id)
+        except Exception as error:
+            # The limit is a guard, not a reason to refuse the download
+            logging.warning("Story limit is not checked: %s", error)
+            return 0
+
+    def story_limit_text(self, wait_seconds: int, language: str | None = None) -> str:
+        """
+        Text for a user over the daily limit of Instagram stories.
+
+        :param wait_seconds: Seconds until a story may be asked again.
+        :param language: Language for the message.
+        :return: The text.
+        """
+        locale = language or self.language
+        hours, minutes = story_limit.wait_parts(wait_seconds)
+        if hours:
+            wait = _("wait hours minutes", locale=locale).format(
+                hours=hours,
+                minutes=minutes,
+            )
+        else:
+            wait = _("wait minutes", locale=locale).format(minutes=minutes)
+        return _("story limit reached", locale=locale).format(
+            limit=story_limit.STORY_LIMIT,
+            wait=wait,
+        )
+
+    async def send_story_limit(
+        self,
+        telegram_id: int,
+        wait_seconds: int,
+        language: str | None = None,
+    ) -> None:
+        """
+        Tell the user the daily limit of Instagram stories is reached.
+
+        :param telegram_id: Telegram ID of the user.
+        :param wait_seconds: Seconds until a story may be asked again.
+        :param language: Language for the message.
+        """
+        mark_failed("story_limit")
+        coro = self._bot.send_message(
+            chat_id=telegram_id,
+            text=self.story_limit_text(wait_seconds, language),
         )
         await self._send(coro)
 
