@@ -323,6 +323,9 @@ class VideoDTO(BaseContentDTO):
     translation: str | None = None
     episode: str | None = None
     direct_download_url: str | None = None
+    # Instagram gave the video without any sound track (it mutes licensed
+    # music for some regions)
+    no_audio: bool = False
 
     formats: list[FormatDTO] = Field(default_factory=list)
 
