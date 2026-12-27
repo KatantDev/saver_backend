@@ -58,7 +58,10 @@ INDOWN_SPENT_ATTEMPTS = 3
 # answered held a request forever: on prod on 18.12 76 such requests filled
 # every slot of the worker and the bot stopped for two hours. So the asking
 # and the file through a proxy each get a deadline of their own.
-INDOWN_ASK_DEADLINE = 60
+# An answered ask takes under 12 s for 99% of requests and 27 s at most
+# (prod, 26-27.12), while a proxy that never answers is hit by about 5% of
+# asks: a minute of waiting on it kept the user at 10% for over a minute.
+INDOWN_ASK_DEADLINE = 30
 PROXY_FILE_DEADLINE = 120
 
 
