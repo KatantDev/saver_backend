@@ -58,7 +58,10 @@ INDOWN_SPENT_ATTEMPTS = 3
 # answered held a request forever: on prod on 18.12 76 such requests filled
 # every slot of the worker and the bot stopped for two hours. So the asking
 # and the file through a proxy each get a deadline of their own.
-INDOWN_ASK_DEADLINE = 60
+# An answered ask takes under 12 s for 99% of requests and 27 s at most
+# (prod, 26-27.12), while a proxy that never answers is hit by about 5% of
+# asks: a minute of waiting on it kept the user at 10% for over a minute.
+INDOWN_ASK_DEADLINE = 30
 PROXY_FILE_DEADLINE = 120
 
 
@@ -196,6 +199,8 @@ class InstagramInDownController(BaseSourceController):
         self._client: AsyncClient | None = None
         # Set once a file could not be downloaded through the proxy
         self._proxy_lost_a_file = False
+        # A guest read the post without sound: sent if no route has the sound
+        self._silent_items: list[PhotoDTO | VideoDTO] | None = None
 
     async def _init_httpx(self, proxy: str | None) -> None:
         if self._client:
@@ -454,6 +459,24 @@ class InstagramInDownController(BaseSourceController):
             account_outcome = await self._try_ydl(source_id, use_session=True)
             if account_outcome == "done":
                 return
+        if await self._send_silent_items(source_id):
+            return
+        await self._report_not_received(is_highlight, guest_outcome, indown_outcome)
+
+    async def _report_not_received(
+        self,
+        is_highlight: bool,
+        guest_outcome: str,
+        indown_outcome: str,
+    ) -> None:
+        """
+        Log that no route gave the content and tell the user.
+
+        :param is_highlight: The link is a highlight.
+        :param guest_outcome: What the guest read returned.
+        :param indown_outcome: What indown.io returned.
+        """
+        original_url = self._resolution.url
         logging.error(
             "Instagram content not received: %s; user_id=%s; guest: %s, indown.io: %s",
             original_url,
@@ -513,7 +536,9 @@ class InstagramInDownController(BaseSourceController):
         :param source_id: Cache key of the content.
         :param use_session: Read as the service account instead of a guest.
         :return: "done" when the content was sent to the user, "unavailable"
-            when Instagram says the post is closed or gone, "failed" otherwise.
+            when Instagram says the post is closed or gone, "silent" when a
+            guest got a video without sound (kept, not sent), "failed"
+            otherwise.
         """
         url = self._resolution.url
         controller = InstagramYdlController(
@@ -551,6 +576,44 @@ class InstagramInDownController(BaseSourceController):
             return "failed"
 
         logging.info("Instagram %s read as %s: %s items", url, who, len(media_items))
+        if not use_session and any(
+            isinstance(item, VideoDTO) and item.no_audio for item in media_items
+        ):
+            # Kept for the case nothing else gives the post with sound
+            logging.warning("Instagram gave %s to a guest without sound", url)
+            self._silent_items = media_items
+            return "silent"
+        return await self._send_ydl_items(media_items, source_id)
+
+    async def _send_silent_items(self, source_id: str) -> bool:
+        """
+        Send the post a guest got without sound, when no route had the sound.
+
+        A video without sound beats an error.
+
+        :param source_id: Cache key of the content.
+        :return: True when it was sent.
+        """
+        if not self._silent_items:
+            return False
+        silent, self._silent_items = self._silent_items, None
+        if await self._send_ydl_items(silent, source_id) != "done":
+            return False
+        logging.warning("Sent %s without sound: no route had it", self._resolution.url)
+        return True
+
+    async def _send_ydl_items(
+        self,
+        media_items: list[PhotoDTO | VideoDTO],
+        source_id: str,
+    ) -> str:
+        """
+        Send the items of a post read through yt-dlp.
+
+        :param media_items: Items with direct links.
+        :param source_id: Cache key of the content.
+        :return: "done" when they were sent, "failed" otherwise.
+        """
         if len(media_items) == 1 and isinstance(media_items[0], VideoDTO):
             # Telegram takes a short video by its link, nothing is downloaded
             video = media_items[0]

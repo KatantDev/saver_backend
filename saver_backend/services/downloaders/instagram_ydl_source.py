@@ -170,7 +170,22 @@ class InstagramYdlController(YtDlpController):
             quality="best",
         )
         video.url = url
+        video.no_audio = not has_audio(item.get("formats") or [])
         return video
+
+
+def has_audio(formats: list[dict[str, Any]]) -> bool:
+    """
+    Whether any format of an Instagram video carries sound.
+
+    For some reels with licensed music Instagram answers the server's address
+    with silent files only: every format says acodec «none» and there is no
+    audio-only stream, while from another country the same reel has sound.
+
+    :param formats: Formats of one video as yt-dlp returns them.
+    :return: False when every format is video only.
+    """
+    return any(item.get("acodec") != "none" for item in formats)
 
 
 def full_size_picture(thumbnails: list[dict[str, Any]]) -> str | None:

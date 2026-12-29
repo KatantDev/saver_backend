@@ -101,3 +101,32 @@ msgstr ""
 
 msgid "post without media"
 msgstr ""
+
+msgid "get playlist info"
+msgstr ""
+
+msgid "playlist menu"
+msgstr ""
+
+msgid "playlist details"
+msgstr ""
+
+msgid "playlist details mix"
+msgstr ""
+
+msgid "playlist empty"
+msgstr ""
+
+msgid "playlist prev"
+msgstr ""
+
+msgid "playlist next"
+
+msgid "story limit reached"
+msgstr ""
+
+msgid "wait hours minutes"
+msgstr ""
+
+msgid "wait minutes"
+msgstr ""

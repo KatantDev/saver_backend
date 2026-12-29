@@ -1,4 +1,5 @@
 import asyncio
+import html
 import json
 import logging
 import os
@@ -7,7 +8,7 @@ import time
 import uuid
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Awaitable, Sequence, cast
+from typing import TYPE_CHECKING, Any, Awaitable, Sequence, cast
 
 import aiohttp
 from aiogram import Bot, Dispatcher
@@ -46,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from saver_backend.db.models.cache_model import CacheModel
 from saver_backend.entities.enums import ContentTypeEnum
+from saver_backend.services import story_limit
 from saver_backend.services.consts import TELEGRAM_UPLOAD_LIMIT_BYTES
 from saver_backend.services.downloaders.schema import (
     AudioDTO,
@@ -75,6 +77,11 @@ from saver_backend.telegram_bot.middlewares.user import (
     UserI18nMiddleware,
     UserMiddleware,
 )
+
+if TYPE_CHECKING:
+    from saver_backend.services.downloaders.youtube_playlist_source import (
+        PlaylistPage,
+    )
 
 _LANGUAGE: ContextVar[str | None] = ContextVar("bot_language", default=None)
 _LAST_MESSAGE_ID: ContextVar[int | None] = ContextVar(
@@ -1784,6 +1791,72 @@ class TelegramBotController:
         )
         await self._send(coro)
 
+    async def take_story_slot(self, telegram_id: int) -> int:
+        """
+        Count an Instagram story request of the user against the daily limit.
+
+        :param telegram_id: Telegram ID of the user.
+        :return: 0 when the request may go on, else seconds until it may.
+        """
+        try:
+            return await story_limit.take_story_slot(self._redis, telegram_id)
+        except Exception as error:
+            # The limit is a guard, not a reason to refuse the download
+            logging.warning("Story limit is not checked: %s", error)
+            return 0
+
+    def story_limit_text(self, wait_seconds: int, language: str | None = None) -> str:
+        """
+        Text for a user over the daily limit of Instagram stories.
+
+        :param wait_seconds: Seconds until a story may be asked again.
+        :param language: Language for the message.
+        :return: The text.
+        """
+        locale = language or self.language
+        hours, minutes = story_limit.wait_parts(wait_seconds)
+        if hours:
+            wait = _("wait hours minutes", locale=locale).format(
+                hours=hours,
+                minutes=minutes,
+            )
+        else:
+            wait = _("wait minutes", locale=locale).format(minutes=minutes)
+        return _("story limit reached", locale=locale).format(
+            limit=story_limit.STORY_LIMIT,
+            wait=wait,
+        )
+
+    async def send_story_limit(
+        self,
+        telegram_id: int,
+        wait_seconds: int,
+        language: str | None = None,
+    ) -> None:
+        """
+        Tell the user the daily limit of Instagram stories is reached.
+
+        :param telegram_id: Telegram ID of the user.
+        :param wait_seconds: Seconds until a story may be asked again.
+        :param language: Language for the message.
+        """
+        mark_failed("story_limit")
+        coro = self._bot.send_message(
+            chat_id=telegram_id,
+            text=self.story_limit_text(wait_seconds, language),
+        )
+        await self._send(coro)
+
+    async def send_report(self, chat_id: int, text: str) -> None:
+        """
+        Send a service report to a team chat; a refusal is only logged.
+
+        :param chat_id: The chat.
+        :param text: HTML text.
+        """
+        coro = self._bot.send_message(chat_id=chat_id, text=text)
+        await self._send(coro)
+
     async def send_admin_message(self, text: str) -> None:
         """
         Send a service message to the admin chat.
@@ -1908,6 +1981,53 @@ class TelegramBotController:
             message_id=message_id,
             chat_id=telegram_id,
             text=_("video is live", locale=language or self.language),
+        )
+        await self._send(coro)
+
+    async def edit_playlist_page(
+        self,
+        telegram_id: int,
+        message_id: int,
+        page: "PlaylistPage",
+        language: str | None = None,
+    ) -> None:
+        """
+        Turn the «processing» message into the menu of a playlist page.
+
+        :param telegram_id: Telegram ID of the user.
+        :param message_id: The «processing» message or the menu itself.
+        :param page: The playlist page.
+        :param language: Language for the message.
+        """
+        locale = language or self.language
+        if not page.entries:
+            mark_failed("playlist_empty")
+            coro = self._bot.edit_message_text(
+                chat_id=telegram_id,
+                message_id=message_id,
+                text=_("playlist empty", locale=locale),
+            )
+            await self._send(coro)
+            return
+        if page.pages:
+            details = _("playlist details", locale=locale).format(
+                count=page.count,
+                page=page.page + 1,
+                pages=page.pages,
+            )
+        else:
+            details = _("playlist details mix", locale=locale).format(
+                page=page.page + 1,
+            )
+        text = _("playlist menu", locale=locale).format(
+            title=html.escape(page.title),
+            details=details,
+        )
+        coro = self._bot.edit_message_text(
+            chat_id=telegram_id,
+            message_id=message_id,
+            text=text,
+            reply_markup=inline.get_playlist_keyboard(page, locale),
         )
         await self._send(coro)
 
