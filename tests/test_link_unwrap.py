@@ -390,3 +390,37 @@ async def test_yandex_page_is_asked_through_a_proxy_after_a_timeout() -> None:
 
     # 03.12: through socks5:// curl never reached Yandex, socks5h:// works
     assert used == [None, "socks5h://ru"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        (
+            "https://l.instagram.com/?u=https%3A%2F%2Fyoutu.be%2F4Qb44mrI0H8%3Fsi%3Dvw&e=AU",
+            "https://youtu.be/4Qb44mrI0H8?si=vw",
+        ),
+        (
+            "https://l.facebook.com/l.php?u=https%3A%2F%2Fyoutu.be%2F4Qb44mrI0H8&h=AT",
+            "https://youtu.be/4Qb44mrI0H8",
+        ),
+        (
+            "https://vk.ru/away.php?to=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dn-v3Aiybqo0&utf=1",
+            "https://www.youtube.com/watch?v=n-v3Aiybqo0",
+        ),
+    ],
+)
+async def test_link_opened_inside_an_app_is_read_from_its_address(
+    link: str,
+    target: str,
+) -> None:
+    """Prod 22-28.12: such links got «not supported»; nothing is requested."""
+    assert wrapped_link(link) == link
+    assert await unwrap(link) == target
+
+
+@pytest.mark.anyio
+async def test_away_link_without_an_address_is_kept() -> None:
+    """The message goes on as it came."""
+    assert await unwrap("https://vk.ru/away.php?to=javascript%3Aalert") is None
+    assert wrapped_link("https://vk.ru/away") is None

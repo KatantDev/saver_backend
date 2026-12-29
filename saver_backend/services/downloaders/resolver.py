@@ -614,6 +614,9 @@ class YouTubeVideoDetector(Detector):
         if not self._host_in(url, *self.HOSTS):
             return None
 
+        # Copied from a Google result: youtube.com/watch%3Fv%3D<id>&sa=U
+        url = re.sub(r"/watch%3F", "/watch?", url, count=1, flags=re.IGNORECASE)
+        url = re.sub(r"\?v%3D", "?v=", url, count=1, flags=re.IGNORECASE)
         url = _youtube_dashes(url)
         parsed = urlparse(url if "://" in url else "https://" + url)
         match = self._CODE_RE.search(parsed.query)
