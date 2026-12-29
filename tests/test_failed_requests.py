@@ -4,7 +4,8 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from aiogram.methods import GetMe, SendMessage, SendVideo
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import EditMessageText, GetMe, SendMessage, SendVideo
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from saver_backend.entities.enums import SourceEnum
@@ -122,6 +123,34 @@ async def test_quality_menu_counts_as_delivered() -> None:
     )
 
     assert mark.delivered
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("answer", "delivered"),
+    [
+        ("Bad Request: message is not modified: specified new message content", True),
+        ("Bad Request: message to edit not found", False),
+    ],
+)
+async def test_same_playlist_page_counts_as_delivered(
+    answer: str,
+    delivered: bool,
+) -> None:
+    """Prod 28.12: 7 requests for a page already on the screen were «failed»."""
+    markup = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="1", callback_data="v")]],
+    )
+    method = EditMessageText(chat_id=1, message_id=2, text="p", reply_markup=markup)
+    mark = failure_log.start()
+
+    async def make_request(_bot: Any, _method: Any) -> Any:
+        raise TelegramBadRequest(method=method, message=answer)
+
+    with pytest.raises(TelegramBadRequest):
+        await DeliveryMiddleware()(make_request, MagicMock(), method)
+
+    assert mark.delivered is delivered
 
 
 @pytest.mark.anyio
