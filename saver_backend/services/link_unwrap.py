@@ -66,6 +66,13 @@ GOOGLE_URL_RE = re.compile(
     r"^https?://(?:www\.)?google\.[a-z.]+/url\?\S+",
     re.IGNORECASE,
 )
+# Links opened inside Instagram, Facebook and VK carry the address in a
+# parameter: l.instagram.com/?u=<link>, vk.ru/away.php?to=<link>
+AWAY_RE = re.compile(
+    r"^https?://(?:(?:l|lm)\.(?:instagram|facebook)\.com/(?:l\.php)?\?"
+    r"|(?:www\.|m\.)?vk\.(?:ru|com)/away\.php\?)\S+",
+    re.IGNORECASE,
+)
 VIDEO_URL_RE = re.compile(r'"videoUrl":"((?:[^"\\]|\\.)+)"')
 URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
@@ -98,6 +105,7 @@ def wrapped_link(text: str) -> str | None:
             INSTAGRAM_SHARE_RE,
             R2BE_RE,
             GOOGLE_URL_RE,
+            AWAY_RE,
             SNAPCHAT_SHORT_RE,
             ON_SOUNDCLOUD_RE,
         )
@@ -243,13 +251,13 @@ async def _instagram_share_target(url: str) -> str | None:
     return None
 
 
-def _google_result_target(url: str) -> str | None:
+def _parameter_target(url: str, names: tuple[str, ...]) -> str | None:
     query = parse_qs(urlparse(url).query)
-    for name in ("q", "url"):
+    for name in names:
         value = (query.get(name) or [""])[0]
         if value.lower().startswith(("http://", "https://")):
             return value
-    # Newer results carry the address encoded (url=CAES...) and Google
+    # Newer Google results carry the address encoded (url=CAES...) and Google
     # answers a plain request for them with 400: nothing to do
     return None
 
@@ -274,7 +282,9 @@ async def unwrap(url: str) -> str | None:
     elif ON_SOUNDCLOUD_RE.match(url):
         target = await _redirect_target(url, ON_SOUNDCLOUD_RE)
     elif GOOGLE_URL_RE.match(url):
-        target = _google_result_target(url)
+        target = _parameter_target(url, ("q", "url"))
+    elif AWAY_RE.match(url):
+        target = _parameter_target(url, ("u", "to"))
     else:
         return None
     if not target or not target.lower().startswith(("http://", "https://")):
