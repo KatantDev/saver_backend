@@ -70,6 +70,11 @@ def test_first_link(url: str, expected: str) -> None:
             "https://vt.tiktok.com/ZSGs6mPYV/",
         ),
         (
+            "https://www.youtube.com/watch%3Fv%3DYzXk3Aqnthg%26xstg%3DCAM&sa=U&ved=2ah",
+            SourceEnum.YOUTUBE_VIDEO_YDL,
+            "https://youtu.be/YzXk3Aqnthg",
+        ),
+        (
             "https://www.instagram.com/video/DhMi7wdgHLL/?cnvx=MXQwNHAzMnJzMmR1Yw==",
             SourceEnum.INSTAGRAM_INDOWN,
             "https://www.instagram.com/reel/DhMi7wdgHLL/",
