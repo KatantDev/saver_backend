@@ -587,7 +587,7 @@ class VideoDTO(BaseContentDTO):
         """
         return cls(
             direct_download_url=data.play,
-            thumbnail_url=data.cover,
+            thumbnail_url=data.cover or None,
             title=data.title,
             filename=data.title,
             description=data.author_name,
