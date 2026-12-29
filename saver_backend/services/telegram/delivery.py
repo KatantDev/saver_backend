@@ -4,6 +4,7 @@ from aiogram.client.session.middlewares.base import (
     BaseRequestMiddleware,
     NextRequestMiddlewareType,
 )
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import (
     AnswerInlineQuery,
     EditMessageText,
@@ -34,6 +35,11 @@ _RESULT_METHODS = (
     SendVideo,
     AnswerInlineQuery,
 )
+
+# Telegram's answer to an edit that changes nothing. Prod 28.12: a person paged
+# a playlist quickly, the same page came twice and 7 requests were recorded as
+# failed although the page was on the screen.
+_SAME_MESSAGE = "message is not modified"
 
 
 def _is_result(method: Any) -> bool:
@@ -67,7 +73,12 @@ class DeliveryMiddleware(BaseRequestMiddleware):
         :param method: Telegram method being sent.
         :return: Result of the method.
         """
-        result = await make_request(bot, method)
+        try:
+            result = await make_request(bot, method)
+        except TelegramBadRequest as e:
+            if _SAME_MESSAGE in e.message.lower() and _is_result(method):
+                mark_delivered()
+            raise
         if _is_result(method):
             mark_delivered()
         return cast("TelegramType", result)
