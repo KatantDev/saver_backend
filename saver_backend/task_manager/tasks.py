@@ -2,13 +2,14 @@ import asyncio
 import html
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from taskiq import TaskiqDepends
 
 from saver_backend.entities.enums import ContentTypeEnum, SourceEnum
 from saver_backend.entities.resolution import Resolution
-from saver_backend.services import failure_log
+from saver_backend.services import failure_log, story_limit
 from saver_backend.services.cleanup.clear_old import CleanupService
 from saver_backend.services.downloaders.exceptions import (
     HostedElsewhereError,
@@ -24,6 +25,7 @@ from saver_backend.services.downloaders.schema import (
     is_live_error,
     is_live_stream,
 )
+from saver_backend.settings import settings
 from saver_backend.task_manager.state import DatabaseState, SaverState
 from saver_backend.tkq import broker
 
@@ -76,6 +78,54 @@ async def _record_failure(
         logging.warning("Could not record failed request %s: %s", resolution.url, error)
 
 
+async def _over_story_limit(
+    state: SaverState,
+    db: DatabaseState,
+    resolution: Resolution,
+    telegram_id: int,
+    inline_query_id: str | None = None,
+) -> bool:
+    """
+    Refuse an Instagram story over the user's daily limit.
+
+    The refusal is answered at once, without indown.io, and kept in
+    failed_request with the reason story_limit for the daily report.
+
+    :param state: The application state.
+    :param db: The database state.
+    :param resolution: The link.
+    :param telegram_id: Telegram ID of the user.
+    :param inline_query_id: The inline query to answer, if the link came inline.
+    :return: True when the request was refused.
+    """
+    if not story_limit.is_story(resolution):
+        return False
+    bot = state.telegram_bot_controller
+    wait = await bot.take_story_slot(telegram_id)
+    if not wait:
+        return False
+    logging.info(
+        "Story limit reached: user_id=%s, %s s left; %s",
+        telegram_id,
+        wait,
+        resolution.url,
+    )
+    mark = failure_log.start()
+    user = await db.user_dao.get_by_id(telegram_id=telegram_id)
+    language = "ru" if user and user.lang == "ru" else "en"
+    if inline_query_id:
+        # First reason wins: the inline error would record «inline_error»
+        mark.reason = "story_limit"
+        await bot.answer_inline_query_error(
+            inline_query_id,
+            error_text=bot.story_limit_text(wait, language),
+        )
+    else:
+        await bot.send_story_limit(telegram_id, wait, language)
+    await _record_failure(db, mark, resolution, telegram_id, "story_limit")
+    return True
+
+
 @broker.task(timeout=SAVE_VIDEO_DEADLINE)
 async def save_video(
     resolution: Resolution,
@@ -100,6 +150,8 @@ async def save_video(
     logging.info("Resolving controller for %s, user_id=%s", resolution, telegram_id)
     yt_dlp_controller = state.source_resolver.get_controller(resolution)
     if yt_dlp_controller is None:
+        return
+    if await _over_story_limit(state, db, resolution, telegram_id):
         return
 
     # Sending start downloading message
@@ -176,6 +228,10 @@ async def process_inline_query(
     )
     controller_class = state.source_resolver.get_controller(resolution)
     if not controller_class:
+        return
+    if await _over_story_limit(
+        state, db, resolution, telegram_id, inline_query_id=inline_query_id
+    ):
         return
     logging.info(
         "[inline] Getting controller for %s; user_id=%s",
@@ -417,6 +473,65 @@ async def get_video_info(  # noqa: PLR0911
         await _record_failure(db, mark, resolution, telegram_id, "video_info")
 
 
+@broker.task(timeout=VIDEO_INFO_DEADLINE)
+async def get_playlist_page(
+    resolution: Resolution,
+    telegram_id: int,
+    message_id: int,
+    page: int = 0,
+    state: SaverState = TaskiqDepends(),
+    db: DatabaseState = TaskiqDepends(),
+) -> None:
+    """
+    Show a page of a YouTube playlist as a menu of its videos.
+
+    The «processing» message (or the menu, for another page) is edited into
+    the page; a video picked there goes on as a link to that video.
+
+    :param resolution: Resolution of the playlist.
+    :param telegram_id: The user's Telegram ID.
+    :param message_id: The message to turn into the menu.
+    :param page: Page number from 0.
+    :param state: The application state.
+    :param db: The database state.
+    """
+    controller_class = state.source_resolver.get_controller(resolution)
+    if controller_class is None:
+        logging.error("Not found controller for %s", resolution)
+        return
+    controller = controller_class(
+        resolution=resolution,
+        telegram_bot_controller=state.telegram_bot_controller,
+        telegram_id=telegram_id,
+        user_dao=db.user_dao,
+        history_dao=db.history_dao,
+        cache_dao=db.cache_dao,
+        message_id=message_id,
+    )
+    await controller.set_user_language()
+    mark = failure_log.start()
+    try:
+        try:
+            playlist = await controller.get_page(page)  # type: ignore[attr-defined]
+        except Exception as error:
+            logging.exception(error)
+            await state.telegram_bot_controller.edit_failed_video_info(
+                telegram_id=telegram_id,
+                message_id=message_id,
+            )
+            return
+        finally:
+            await controller.close()
+        if playlist is not None:
+            await state.telegram_bot_controller.edit_playlist_page(
+                telegram_id=telegram_id,
+                message_id=message_id,
+                page=playlist,
+            )
+    finally:
+        await _record_failure(db, mark, resolution, telegram_id, "playlist")
+
+
 @broker.task(
     schedule=[{"cron": "*/10 * * * *"}],  # Every 10 minutes
 )
@@ -432,6 +547,36 @@ async def cleanup_old_files_task(
 
     service = CleanupService()
     await service.cleanup()
+
+
+@broker.task(
+    schedule=[{"cron": "0 5 * * *"}],  # 10:00 Almaty
+)
+async def story_limit_report_task(
+    state: SaverState = TaskiqDepends(),
+    db: DatabaseState = TaskiqDepends(),
+) -> None:
+    """
+    Send the team chat who reached the Instagram story limit yesterday.
+
+    Only prod sends it: the dev bot would repeat it with its own users.
+
+    :param state: The application state.
+    :param db: The database state.
+    """
+    if settings.environment != "prod":
+        logging.info("Story limit report is sent from prod only")
+        return
+    start, end = story_limit.report_period(datetime.now(UTC))
+    rows = await db.failed_request_dao.get_users_by_reason(
+        "story_limit",
+        created_after=start,
+        created_before=end,
+    )
+    await state.telegram_bot_controller.send_report(
+        chat_id=settings.story_limit_report_chat_id,
+        text=story_limit.report_text(start, rows),
+    )
 
 
 @broker.task(

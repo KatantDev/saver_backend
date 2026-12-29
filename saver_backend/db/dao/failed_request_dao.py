@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 
 from saver_backend.db.dao.base_dao import BaseDAO
 from saver_backend.db.models.failed_request_model import FailedRequestModel
+from saver_backend.db.models.user_model import UserModel
 from saver_backend.entities.enums import SourceEnum
 
 
@@ -66,3 +67,44 @@ class FailedRequestDAO(BaseDAO):
             query = query.where(FailedRequestModel.created_at >= created_after)
         rows = (await self.session.execute(query)).all()
         return [(SourceEnum(source), reason, n) for source, reason, n in rows]
+
+    async def get_users_by_reason(
+        self,
+        reason: str,
+        created_after: datetime,
+        created_before: datetime,
+    ) -> list[tuple[int, str | None, str | None, int]]:
+        """
+        Users who got the given refusal in a period, the most refused first.
+
+        :param reason: Reason of the refusal, e.g. story_limit.
+        :param created_after: Start of the period, included.
+        :param created_before: End of the period, excluded.
+        :return: List of (telegram_id, username, first_name, count).
+        """
+        count = func.count(FailedRequestModel.id)
+        query = (
+            select(
+                FailedRequestModel.telegram_id,
+                UserModel.username,
+                UserModel.first_name,
+                count,
+            )
+            .outerjoin(
+                UserModel,
+                UserModel.telegram_id == FailedRequestModel.telegram_id,
+            )
+            .where(
+                FailedRequestModel.reason == reason,
+                FailedRequestModel.created_at >= created_after,
+                FailedRequestModel.created_at < created_before,
+            )
+            .group_by(
+                FailedRequestModel.telegram_id,
+                UserModel.username,
+                UserModel.first_name,
+            )
+            .order_by(count.desc())
+        )
+        rows = (await self.session.execute(query)).all()
+        return [(int(tid), username, name, int(n)) for tid, username, name, n in rows]

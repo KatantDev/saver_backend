@@ -6,6 +6,7 @@ from aiogram.client.session.middlewares.base import (
 )
 from aiogram.methods import (
     AnswerInlineQuery,
+    EditMessageText,
     SendAnimation,
     SendAudio,
     SendDocument,
@@ -38,8 +39,12 @@ _RESULT_METHODS = (
 def _is_result(method: Any) -> bool:
     if isinstance(method, _RESULT_METHODS):
         return True
-    # the quality menu without a thumbnail is a text message with buttons
-    return isinstance(method, SendMessage) and method.reply_markup is not None
+    # the quality menu without a thumbnail is a text message with buttons,
+    # a playlist menu is the «processing» message edited into one
+    return (
+        isinstance(method, (SendMessage, EditMessageText))
+        and method.reply_markup is not None
+    )
 
 
 class DeliveryMiddleware(BaseRequestMiddleware):
