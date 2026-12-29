@@ -45,7 +45,11 @@ AGE_CHECK_TEXT = "confirm your age"
 # embedding off; the same video plays for the default client. Prod 17-24.12:
 # 36 videos and shorts were answered «private or deleted» this way, when the
 # route that came last had the embedded client.
-EMBED_REFUSAL_TEXT = "playback on other websites has been disabled"
+# The second text is the same refusal made by a rights holder (LaLiga, 25.12).
+EMBED_REFUSAL_TEXTS = (
+    "playback on other websites has been disabled",
+    "blocked it from display on this website",
+)
 EMBEDDED_CLIENT = "web_embedded"
 # How long a flagged proxy is left out for YouTube. On prod YouTube flags ~3
 # proxies an hour (8-9 in the evening), so with 3 hours all 7 were left out
@@ -96,6 +100,10 @@ REGION_REFUSAL_HINTS = (
     "video is not available",
     "video unavailable",
 )
+# A block by the rights holder. It depends on the country as well: on 19-25.12
+# 52 of 137 such videos opened through another address, and people who got the
+# block on the last one were told the public video is «private or deleted».
+CLAIM_HINTS = ("claimed content", "contains content from")
 # Answers that mean the video is closed or gone for everyone
 GONE_HINTS = (
     "private video",
@@ -130,9 +138,11 @@ def is_region_refusal(error: BaseException) -> bool:
 
 def is_region_blocked(error: BaseException) -> bool:
     """Whether YouTube keeps the video from the countries our addresses are in."""
-    text = str(error).strip()
-    return "available in your country" in text.lower() or bool(
-        PLAIN_UNAVAILABLE_RE.search(text),
+    text = str(error).strip().lower()
+    return (
+        "available in your country" in text
+        or any(hint in text for hint in CLAIM_HINTS)
+        or bool(PLAIN_UNAVAILABLE_RE.search(text))
     )
 
 
@@ -222,7 +232,8 @@ def is_bot_check(error: BaseException) -> bool:
 
 def is_embed_refusal(error: BaseException) -> bool:
     """Whether only the embedded player was refused, not the video itself."""
-    return EMBED_REFUSAL_TEXT in str(error).lower()
+    text = str(error).lower()
+    return any(refusal in text for refusal in EMBED_REFUSAL_TEXTS)
 
 
 def is_age_restricted(error: BaseException) -> bool:
@@ -251,6 +262,9 @@ class YouTubeClientRotationMixin:
     _client_index: int = 0
     _routes_ready: bool = False
     _route_switches: int = 0
+    # Proxies left out when a country refusal sent the request to the server
+    _untried_proxies: list[str] | None = None
+    _server_refused: bool = False
 
     def _next_player_client(self) -> None:
         self._client_index = (self._client_index + 1) % len(YOUTUBE_PLAYER_CLIENTS)
@@ -307,6 +321,9 @@ class YouTubeClientRotationMixin:
         """
         Go to the server's own address when the proxy's country may be the reason.
 
+        Once the server itself was asked to sign in, the next proxy is taken
+        instead: they are in different countries.
+
         :param error: The refusal YouTube gave through the proxy.
         :return: True when the request should be repeated.
         """
@@ -314,11 +331,37 @@ class YouTubeClientRotationMixin:
             return False
         if not is_region_refusal(error):
             return False
+        if self._server_refused and self._proxies:
+            logging.warning(
+                "YouTube refused the request through a proxy, trying the next: %s",
+                error,
+            )
+            self._set_proxy()  # type: ignore[attr-defined]
+            return True
         logging.warning(
             "YouTube refused the request through a proxy, trying the server: %s",
             error,
         )
+        self._untried_proxies = list(self._proxies)
         self._switch_to_direct()  # type: ignore[attr-defined]
+        return True
+
+    def _back_to_untried_proxies(self) -> bool:
+        """
+        Return to the proxies skipped on the way to the server.
+
+        Prod 23-25.12: YouTube asked the server to sign in on every one of 80
+        requests sent there after a country refusal. The proxies not tried yet
+        were dropped, the Russian ones refused as well and the user was told
+        the video is private or deleted.
+
+        :return: True when there is a proxy to try.
+        """
+        if not self._untried_proxies:
+            return False
+        self._server_refused = True
+        self._proxies, self._untried_proxies = self._untried_proxies, None
+        self._set_proxy()  # type: ignore[attr-defined]
         return True
 
     def _retry_through_ru(self, error: BaseException) -> bool:
@@ -410,10 +453,10 @@ class YouTubeClientRotationMixin:
             so every proxy is tried, not MAX_PROXY_SWITCHES of them: on 15.12
             a video opened on 3-4 of 13 routes (prod probe).
         :return: False when the request already goes from the server's address
-            or no Russian proxy is left.
+            and no proxy was skipped, or no Russian proxy is left.
         """
         if not self._proxy:
-            return False
+            return bot_check and self._back_to_untried_proxies()
         if self._last_resort_route:
             if not self._proxies:
                 return False
