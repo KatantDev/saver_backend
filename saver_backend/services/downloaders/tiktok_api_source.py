@@ -444,10 +444,6 @@ class TikTokAPIController(BaseSourceController):
 
         :param data: The data to send.
         """
-        if not data.play or not data.cover:
-            await self._send_error_message()
-            return
-
         quality = "default"
 
         is_sent_from_cache = await self.send_video_from_cache(
@@ -478,13 +474,26 @@ class TikTokAPIController(BaseSourceController):
             await self._fallback_to_ydl()
             return
 
-        await self._send_tikwm_data(TikWMData.model_validate(info))
+        data = TikWMData.model_validate(info)
+        if not data.images and not data.play:
+            # tikwm.com knows the video but gives no file: TikTok may have it
+            logging.warning("tikwm gave no file: %s", self._resolution.url)
+            await self._fallback_to_ydl()
+            return
+        await self._send_tikwm_data(data)
 
     async def _send_tikwm_data(self, data: TikWMData) -> None:
-        """Send what tikwm.com gave: a photo set with music or a video."""
-        if data.images and data.music:
+        """
+        Send what tikwm.com gave: a photo set or a video.
+
+        The music of a photo set and the cover of a video may be missing. On
+        prod (28.12) such posts were answered with an error without a word in
+        the log, though the pictures and the video were there.
+        """
+        if data.images:
             await self._handle_slideshow(data)
-        elif data.play and data.cover:
+        elif data.play:
             await self._handle_video(data)
         else:
+            logging.error("tikwm gave no file: %s", self._resolution.url)
             await self._send_error_message()
