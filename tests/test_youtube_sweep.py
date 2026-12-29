@@ -249,9 +249,10 @@ async def test_short_blocked_for_the_proxy_is_retried_from_the_server() -> None:
 
 
 @pytest.mark.anyio
-async def test_short_gone_everywhere_is_not_found() -> None:
-    """Blocked from the server too: «private or deleted»."""
+async def test_short_claimed_everywhere_is_a_region_block() -> None:
+    """Blocked from the server too: the rights holder, not «private or deleted»."""
     controller = _youtube(YouTubeShortsYdlController, "socks5://ru")
+    controller._telegram_bot_controller.send_region_blocked_error = AsyncMock()
     base = AsyncMock(side_effect=[CLAIMED, CLAIMED])
 
     with patch.object(YtDlpController, "get_video_info", base):
@@ -259,8 +260,9 @@ async def test_short_gone_everywhere_is_not_found() -> None:
 
     assert result is None
     assert base.await_count == 2
+    controller._telegram_bot_controller.send_region_blocked_error.assert_awaited_once()
     send = controller._telegram_bot_controller.send_content_not_found_error
-    send.assert_awaited_once()
+    send.assert_not_awaited()
 
 
 @pytest.mark.parametrize("cls", [YouTubeVideoYdlController, YouTubeShortsYdlController])
@@ -289,13 +291,13 @@ def test_plain_unavailable_is_a_country_block_not_a_removed_video() -> None:
     assert is_region_blocked(NOT_AVAILABLE)
     assert is_region_blocked(GEO)
     assert not is_gone(NOT_AVAILABLE)
-    assert not is_region_blocked(CLAIMED)
+    assert is_region_blocked(CLAIMED)
     assert not is_region_blocked(PRIVATE)
     assert not is_region_blocked(AGE)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("refusal", [NOT_AVAILABLE, GEO])
+@pytest.mark.parametrize("refusal", [NOT_AVAILABLE, GEO, CLAIMED])
 async def test_video_closed_for_our_countries_gets_its_own_answer(
     refusal: DownloadError,
 ) -> None:
