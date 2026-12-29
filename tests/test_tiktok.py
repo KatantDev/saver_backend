@@ -499,3 +499,39 @@ def test_short_title_is_kept_whole() -> None:
 
     assert "Короткое описание" in video.title_html
     assert "…" not in video.title_html
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("data", "sent", "fallback"),
+    [
+        # vt.tiktok.com/ZSt2CyRn6: the video without a cover
+        ({"id": "1", "play": "https://v/1.mp4", "cover": "", "music": "m"}, "video", 0),
+        # vt.tiktok.com/ZStdTyxjS: 12 pictures without music
+        ({"id": "1", "images": ["https://i/1.jpg"], "cover": "c"}, "photos", 0),
+        # vt.tiktok.com/ZStefFjdj: no file at all, yt-dlp is asked
+        ({"id": "1", "play": "", "cover": "c", "duration": 74}, None, 1),
+    ],
+)
+async def test_partial_tikwm_answer_is_not_an_error(
+    data: dict[str, object],
+    sent: str | None,
+    fallback: int,
+) -> None:
+    """Prod 28.12: these answers ended with a silent error."""
+    controller, telegram = _controller()
+    with (
+        patch.object(controller, "get_video_info", AsyncMock(return_value=data)),
+        patch.object(controller, "_send_video", AsyncMock()) as video,
+        patch.object(controller, "_fallback_to_ydl", AsyncMock()) as ydl,
+        patch.object(controller, "_create_history_entry", AsyncMock()),
+    ):
+        await controller.download_video()
+
+    assert video.await_count == (sent == "video")
+    photos = telegram.send_finish_downloading_group
+    assert photos.await_count == (sent == "photos")
+    assert ydl.await_count == fallback
+    telegram.send_finish_downloading_audio.assert_not_awaited()
+    telegram.send_error_downloading.assert_not_awaited()
+    await controller.close()

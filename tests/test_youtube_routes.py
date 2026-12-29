@@ -11,11 +11,16 @@ from saver_backend.services.downloaders.youtube_video_ydl_source import (
     MAX_PROXY_SWITCHES,
     YouTubeVideoYdlController,
     is_bot_check,
+    is_embed_refusal,
     proxy_key,
 )
 
 BOT_CHECK = DownloadError(
     "ERROR: [youtube] RpT8-vgzkS0: Sign in to confirm you’re not a bot.",
+)
+CLAIMED = DownloadError(
+    "ERROR: [youtube] LR5Q8vgnk6M: Video unavailable. It was blocked due to "
+    "the claimed content by WMG.",
 )
 MB = 1024 * 1024
 
@@ -132,6 +137,60 @@ def test_bot_check_goes_through_every_proxy_then_the_server() -> None:
         steps.append(controller._proxy)
 
     assert steps == [f"socks5://p{n}:1" for n in range(1, 6)] + [""]
+
+
+def test_proxies_skipped_for_the_server_are_tried_when_it_must_sign_in() -> None:
+    """Prod 23-25.12: 80 of 80 claimed videos stopped after the server."""
+    controller = _controller([f"socks5://p{n}:1" for n in range(5)])
+
+    assert controller._next_route(bot_check=True)
+    assert controller._proxy == "socks5://p1:1"
+    assert controller._retry_from_server(CLAIMED)
+    assert controller._proxy == ""
+    assert controller._next_route(bot_check=True)
+    assert controller._proxy == "socks5://p2:1"
+    # the server is not asked again before the last proxy
+    assert controller._retry_from_server(CLAIMED)
+    assert controller._proxy == "socks5://p3:1"
+    assert controller._next_route(bot_check=True)
+    assert controller._proxy == "socks5://p4:1"
+    assert controller._next_route(bot_check=True)
+    assert controller._proxy == ""
+    assert controller._next_route(bot_check=True) is False
+
+
+def test_refusal_on_the_last_proxy_ends_at_the_server() -> None:
+    """The routes end: no proxy is tried twice."""
+    controller = _controller(["socks5://a:1", "socks5://b:1"])
+
+    assert controller._retry_from_server(CLAIMED)
+    assert controller._next_route(bot_check=True)
+    assert controller._proxy == "socks5://b:1"
+    assert controller._retry_from_server(CLAIMED)
+    assert controller._proxy == ""
+    assert controller._next_route(bot_check=True) is False
+    assert controller._retry_from_server(CLAIMED) is False
+
+
+def test_skipped_proxies_are_for_the_sign_in_answer_only() -> None:
+    """The server answers something else: that answer is the final one."""
+    controller = _controller(["socks5://a:1", "socks5://b:1"])
+
+    assert controller._retry_from_server(CLAIMED)
+    assert controller._next_route() is False
+    assert controller._proxy == ""
+
+
+def test_rights_holder_embed_refusal_is_recognised() -> None:
+    """Prod 25.12: a short of LaLiga plays on YouTube but not when embedded."""
+    assert is_embed_refusal(
+        DownloadError(
+            "ERROR: [youtube] ZFMh3IjzdQU: Video unavailable. This video contains"
+            " content from LaLiga, who has blocked it from display on this website"
+            " or application Watch on YouTube",
+        ),
+    )
+    assert not is_embed_refusal(CLAIMED)
 
 
 def test_menu_size_counts_the_audio_and_original_track_wins() -> None:
