@@ -23,6 +23,7 @@ from saver_backend.services.downloaders.vk_video_ydl_source import VKVideoYdlCon
 from saver_backend.services.downloaders.vk_ydl_patch import (
     HOSTED_ELSEWHERE_MARK,
     embedded_video,
+    refusal_to_play,
 )
 from saver_backend.services.downloaders.ydl_source import YtDlpController
 from saver_backend.services.telegram.bot_controller import TelegramBotController
@@ -67,6 +68,42 @@ async def test_video_hidden_from_russia_is_asked_without_a_proxy(refusal: str) -
     controller._switch_to_direct.assert_called_once()
     send = controller._telegram_bot_controller.send_content_not_found_error
     send.assert_not_awaited()
+
+
+UNAVAILABLE = "This video is temporarily unavailable"
+
+
+def _player(**params: Any) -> list[Any]:
+    return ["", {"mvData": {}, "player": {"type": "vk", "params": [params]}}]
+
+
+def test_refusal_to_play_is_told_in_vk_words() -> None:
+    """Prod 29.12: «No video formats found» for videos VK plays to nobody."""
+    refused = {"can_play": False, "title": UNAVAILABLE}
+    warning = {"can_play": True, "title": "This video is age-restricted"}
+
+    assert refusal_to_play(_player(restriction=refused)) == UNAVAILABLE
+    # A warning with a «Watch» button and a video with files both play
+    assert refusal_to_play(_player(restriction=warning)) is None
+    assert refusal_to_play(_player(restriction=refused, url720="https://x")) is None
+    assert refusal_to_play(_player(restriction=refused, hls="https://x")) is None
+    assert refusal_to_play(_player(url720="https://x")) is None
+    for payload in (None, [], ["html"], ["", {"player": None}], _player()):
+        assert refusal_to_play(payload) is None
+
+
+@pytest.mark.anyio
+async def test_temporarily_unavailable_video_gets_an_honest_answer() -> None:
+    """The user reads «private or deleted», not «an error, try again later»."""
+    controller = _vk()
+    base = AsyncMock(side_effect=DownloadError(f"ERROR: [vk] -1_2: {UNAVAILABLE}"))
+
+    with patch.object(YtDlpController, "get_video_info", base):
+        result = await controller.get_video_info(VIDEO_URL)
+
+    assert result is None
+    send = controller._telegram_bot_controller.send_content_not_found_error
+    assert send.await_args.kwargs["reason"] == "not_found"
 
 
 @pytest.mark.anyio
