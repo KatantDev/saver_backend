@@ -102,6 +102,16 @@ def is_file_failure(error: BaseException) -> bool:
     return "[download] got error" in str(error).lower()
 
 
+def is_empty_file(error: BaseException) -> bool:
+    """
+    Whether the file server closed the file request without a single byte.
+
+    Prod 29.12: 7 YouTube downloads (5 people) ended on it at the first Russian
+    proxy, with the other Russian proxies not tried.
+    """
+    return "downloaded file is empty" in str(error).lower()
+
+
 def is_connection_failure(error: BaseException) -> bool:
     """Whether the request died on the way, before the site answered."""
     text = str(error).lower()
@@ -343,7 +353,9 @@ class YtDlpController(BaseSourceController, ABC):
         """
         if not self._last_resort_route or not self._proxies:
             return False
-        if not is_file_failure(error) and not is_file_refusal(error):
+        if not (
+            is_file_failure(error) or is_file_refusal(error) or is_empty_file(error)
+        ):
             return False
         logging.warning(
             "[%s] the file of %s did not come through a Russian proxy,"
