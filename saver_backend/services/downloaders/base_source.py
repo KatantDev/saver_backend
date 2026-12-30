@@ -256,7 +256,13 @@ class BaseSourceController(ABC):
             supports_streaming=supports_streaming,
         )
 
-        if telegram_video:
+        if isinstance(telegram_video, Message):
+            # Delivered, but not as a video: such a file_id cannot be sent as a
+            # video again, so it is not cached
+            self._message_id = None
+            await self._create_history_entry()
+            telegram_video = None
+        elif telegram_video:
             # The progress message is deleted by send_finish_downloading
             self._message_id = None
             cache_model = await self._save_content_to_cache(video_dto, telegram_video)
