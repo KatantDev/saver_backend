@@ -1480,7 +1480,7 @@ class TelegramBotController:
         message_id: int | None = None,
         supports_streaming: bool = True,
         language: str | None = None,
-    ) -> Video | None:
+    ) -> Video | Message | None:
         """
         Send finish downloading message.
 
@@ -1489,7 +1489,8 @@ class TelegramBotController:
         :param message_id: Message ID.
         :param supports_streaming: Supports streaming.
         :param language: Language of the video.
-        :return: Sent video or None on failure.
+        :return: Sent video, the whole message when Telegram accepted the file
+            but did not call it a video, None on failure.
         """
         video_input: str | FSInputFile | URLInputFile
         thumbnail_input: str | FSInputFile | None = None
@@ -1580,6 +1581,17 @@ class TelegramBotController:
             f"[sfd] Successfully sent source id: {video.source_id};"
             f" user_id={telegram_id}"
         )
+        if message.video is None:
+            # The file is in the chat. Without this the caller took it for a
+            # failure and sent an error after it (30 TikTok links in 7 days on
+            # prod 23-30.12, 27 people).
+            logging.warning(
+                "Telegram accepted the video %s as %s; user_id=%s",
+                video.source_id,
+                message.content_type,
+                telegram_id,
+            )
+            return message
         return message.video
 
     async def send_video_by_file_id(
