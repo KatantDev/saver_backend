@@ -38,6 +38,8 @@ VK_GONE_HINTS = (
     "has been deleted",
     "was deleted",
     "removed at the request",
+    # Prod 29.12: «No video formats found» and «try again later» to the user
+    "temporarily unavailable",
 )
 HOSTED_ELSEWHERE_RE = re.compile(re.escape(HOSTED_ELSEWHERE_MARK) + r"(https://\S+)")
 # yt-dlp followed a YouTube player inside the VK page and YouTube refused

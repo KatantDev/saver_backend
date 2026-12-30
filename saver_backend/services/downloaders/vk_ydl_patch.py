@@ -12,6 +12,9 @@
    extractor would go to YouTube through the Russian proxy of the VK source
    (29 s on dev before the bot could hand the video over); the link is
    reported the same way at once.
+4. A video VK does not let anyone play comes with a «restriction» and without
+   files. The extractor knows only the refusals VK sends instead of a player
+   and says «No video formats found»; VK's own words are reported instead.
 """
 
 import json
@@ -26,6 +29,8 @@ _PATCH_MARK = "_saver_subtitle_patch"
 # Start of the error text that carries the link of the real host
 HOSTED_ELSEWHERE_MARK = "hosted elsewhere: "
 YOUTUBE_ID_RE = re.compile(r"^[\w-]{11}$")
+# Player fields with a file or a stream: url720, cache720, hls, dash_sep ...
+FILE_KEY_RE = re.compile(r"^(?:url|cache)\d+$|^(?:hls|dash|postlive|live_mp4)")
 OK_EMBED_RE = re.compile(r"ok\.ru(?:\\*/)+videoembed(?:\\*/)+(\d+)")
 
 
@@ -74,6 +79,30 @@ def embedded_video(payload: Any) -> str | None:
     return f"https://ok.ru/videoembed/{match.group(1)}" if match else None
 
 
+def refusal_to_play(payload: Any) -> str | None:
+    """
+    VK's own words about a video that cannot be played by anyone.
+
+    An age warning is a «restriction» too, but with a «Watch» button
+    (can_play is true): such a video has its files.
+
+    :param payload: Parsed answer of VK to «show this video».
+    :return: Title of the refusal, None when the video plays.
+    """
+    options = payload[-1] if isinstance(payload, list) and payload else None
+    player = options.get("player") if isinstance(options, dict) else None
+    params = player.get("params") if isinstance(player, dict) else None
+    first = params[0] if isinstance(params, list) and params else None
+    if not isinstance(first, dict):
+        return None
+    restriction = first.get("restriction")
+    if not isinstance(restriction, dict) or restriction.get("can_play") is not False:
+        return None
+    if any(first.get(key) for key in first if FILE_KEY_RE.match(key)):
+        return None
+    return str(restriction.get("title") or restriction.get("text") or "") or None
+
+
 def apply_vk_subtitle_patch() -> None:
     """Wrap the extractor's payload loader once per process."""
     original = VKBaseIE._download_payload  # noqa: SLF001
@@ -85,6 +114,9 @@ def apply_vk_subtitle_patch() -> None:
         link = embedded_video(payload)
         if link:
             raise ExtractorError(HOSTED_ELSEWHERE_MARK + link, expected=True)
+        refusal = refusal_to_play(payload)
+        if refusal:
+            raise ExtractorError(refusal, expected=True)
         return payload
 
     setattr(_download_payload, _PATCH_MARK, True)
