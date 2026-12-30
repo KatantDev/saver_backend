@@ -319,10 +319,11 @@ def _on_russian_proxies(fetch_results: list[object], proxies: list[str]) -> Magi
 
 
 FILE_REFUSED = "ERROR: unable to download video data: HTTP Error 403: Forbidden"
+FILE_EMPTY = "ERROR: The downloaded file is empty"
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("failure", [FILE_TIMEOUT, FILE_REFUSED])
+@pytest.mark.parametrize("failure", [FILE_TIMEOUT, FILE_REFUSED, FILE_EMPTY])
 async def test_file_lost_on_a_russian_proxy_goes_through_the_next(failure: str) -> None:
     """Prod 23-25.12: 274 downloads ended on one Russian proxy of five."""
     source = _on_russian_proxies(
