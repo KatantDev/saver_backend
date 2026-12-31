@@ -12,6 +12,7 @@ from saver_backend.services.downloaders.youtube_video_ydl_source import (
     YOUTUBE_PLAYER_CLIENTS,
     YOUTUBE_SOCKET_TIMEOUT,
     YouTubeClientRotationMixin,
+    is_age_restricted,
     is_bot_check,
     is_gone,
     youtube_extractor_args,
@@ -78,11 +79,17 @@ class YouTubeShortsYdlController(YouTubeClientRotationMixin, YtDlpController):
                 return await self.get_video_info(url)
             if await self._answer_region_blocked(e, url):
                 return None
-            if is_gone(e):
+            age_restricted = is_age_restricted(e)
+            if age_restricted or is_gone(e):
                 logging.info("YouTube short is closed or gone: %s (%s)", url, e)
                 await self.delete_processing_message()
-                await self._telegram_bot_controller.send_content_not_found_error(
-                    telegram_id=self._telegram_id,
-                )
+                bot = self._telegram_bot_controller
+                # Prod 17-31.12: 9 shorts for adults got the general error
+                if age_restricted:
+                    await bot.send_age_restricted_error(telegram_id=self._telegram_id)
+                else:
+                    await bot.send_content_not_found_error(
+                        telegram_id=self._telegram_id,
+                    )
                 return None
             raise
