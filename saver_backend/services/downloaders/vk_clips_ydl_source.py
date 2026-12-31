@@ -6,7 +6,7 @@ from saver_backend.services.downloaders.ydl_source import YtDlpController
 
 # Some clips come only as plain https files (url144 ... url720) without a width.
 # The first choice left nothing of them: «Requested format is not available» on
-# 10 clips on prod 17-31.12. They are taken when there is no stream.
+# 8 clips on prod 17-31.12. They are taken when there is no stream.
 VK_CLIPS_FORMAT = (
     "best[protocol!=https][width<=1080]/best[width<=?1080][height<=?1920]/best"
 )
