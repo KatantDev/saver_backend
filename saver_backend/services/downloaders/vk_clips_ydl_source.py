@@ -4,6 +4,13 @@ from saver_backend.entities.enums import ProxyType, SourceEnum
 from saver_backend.services.downloaders.vk_common import VKAccessMixin
 from saver_backend.services.downloaders.ydl_source import YtDlpController
 
+# Some clips come only as plain https files (url144 ... url720) without a width.
+# The first choice left nothing of them: «Requested format is not available» on
+# 10 clips on prod 17-31.12. They are taken when there is no stream.
+VK_CLIPS_FORMAT = (
+    "best[protocol!=https][width<=1080]/best[width<=?1080][height<=?1920]/best"
+)
+
 
 class VKClipsYdlController(VKAccessMixin, YtDlpController):
     """Asynchronous controller for downloading videos from VK Clips through yt-dlp."""
@@ -26,7 +33,7 @@ class VKClipsYdlController(VKAccessMixin, YtDlpController):
         super().__init__(*args, **kwargs)
 
         vk_params = {
-            "format": "best[protocol!=https][width<=1080]",
+            "format": VK_CLIPS_FORMAT,
             "downloader": "aria2c",
             "downloader_args": ["-x", "16", "-s", "16", "-k", "1M"],
         }
