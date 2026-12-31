@@ -28,6 +28,12 @@ VXTWITTER_API = "https://api.vxtwitter.com/Twitter/status/{tweet_id}"
 TWEET_ID_RE = re.compile(r"/status/(\d+)")
 VIDEO_INDEX_RE = re.compile(r"/video/(\d+)")
 PHOTO_INDEX_RE = re.compile(r"/photo/(\d+)")
+# X's own answers about a tweet nobody can open: the author is suspended or the
+# account is closed. The fixupx link showed nothing for them either: on prod
+# 23-31.12 FxTwitter and vxTwitter refused 15 of 16 such requests too.
+GONE_TWEET_RE = re.compile(
+    r": (?:Suspended|Bounced)\b|not authorized to view this protected tweet",
+)
 MAX_TITLE_LENGTH = 200
 # Prod 08-10.12: 44 «fixupx» links for 19 people; almost all were tweets with
 # photos only (1 to 20). The photos are sent instead, at the «large» size
@@ -51,6 +57,11 @@ def photo_index_of(url: str) -> int | None:
     """Zero-based index of the photo an X link points at, None for the whole tweet."""
     match = PHOTO_INDEX_RE.search(url)
     return max(int(match.group(1)) - 1, 0) if match else None
+
+
+def is_gone_tweet(error: BaseException) -> bool:
+    """Whether X said the tweet is closed or gone, not only hidden from guests."""
+    return bool(GONE_TWEET_RE.search(str(error)))
 
 
 def _sized(url: str) -> str:
@@ -204,8 +215,9 @@ class XYdlController(YtDlpController):
         Attempt to get video info from X.
 
         When yt-dlp finds no video, FxTwitter is asked: its video is
-        downloaded, a tweet with photos gets its photos, anything else gets the
-        fixupx link. None stops the download process.
+        downloaded, a tweet with photos gets its photos. A tweet X calls closed
+        or gone is answered so, anything else gets the fixupx link. None stops
+        the download process.
         """
         try:
             return await super().get_video_info(url)
@@ -224,7 +236,10 @@ class XYdlController(YtDlpController):
                 if links and not self._inline_query_id:
                     await self._send_photos(links, text)
                     return None
-            await self._send_fallback_link()
+            if payload is None and is_gone_tweet(e):
+                await self._answer_gone()
+            else:
+                await self._send_fallback_link()
             return None
 
     async def _fxtwitter_payload(self) -> dict[str, Any] | None:
@@ -315,6 +330,14 @@ class XYdlController(YtDlpController):
             )
         self._message_id = None
         await self._create_history_entry()
+
+    async def _answer_gone(self) -> None:
+        """Tell the user the tweet is private or deleted."""
+        logging.info("X tweet is closed or gone: %s", self._resolution.url)
+        await self.delete_processing_message()
+        await self._telegram_bot_controller.send_content_not_found_error(
+            telegram_id=self._telegram_id,
+        )
 
     async def _send_fallback_link(self) -> None:
         """Replace the domain with 'fixupx.com' and send it to the user."""
