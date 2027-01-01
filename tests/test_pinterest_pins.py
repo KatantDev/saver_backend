@@ -234,3 +234,48 @@ async def test_pin_link_is_not_resolved(tmp_path: Path) -> None:
 
     get_info.assert_awaited_once_with("https://www.pinterest.com/pin/1/")
     assert asked == []
+
+
+HEIC_PIN = {
+    "id": "1124492600727700690",
+    "formats": [],
+    "thumbnails": [
+        {"url": "https://i.pinimg.com/736x/38/e9/c6/38e9.jpg"},
+        {"url": "https://i.pinimg.com/originals/38/e9/c6/38e9.heic"},
+    ],
+}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("missing", [(), ("1200x",)])
+async def test_heic_pin_is_sent_as_its_jpeg_copy(
+    tmp_path: Path,
+    missing: tuple[str, ...],
+) -> None:
+    """Prod 03.12-01.01: Telegram answered IMAGE_PROCESS_FAILED to HEIC files."""
+    controller = _controller(tmp_path)
+    asked: list[str] = []
+
+    async def download(url: str, path: Path) -> None:
+        asked.append(url)
+        if any(f"/{size}/" in url for size in missing):
+            raise httpx.ConnectError("no such size")
+        path.write_bytes(b"picture")
+
+    with (
+        patch.object(
+            YtDlpController, "get_video_info", AsyncMock(return_value=HEIC_PIN)
+        ),
+        patch.object(controller, "_download_picture", download),
+    ):
+        await controller.get_video_info("https://www.pinterest.com/pin/1/")
+
+    expected = [
+        "https://i.pinimg.com/1200x/38/e9/c6/38e9.jpg",
+        "https://i.pinimg.com/736x/38/e9/c6/38e9.jpg",
+    ]
+    assert asked == expected[: len(missing) + 1]
+    send = controller._telegram_bot_controller.send_finish_downloading_photo
+    assert send.await_args.args[0].path.suffix == ".jpg"
+    controller._send_error_message.assert_not_awaited()
+    assert list(tmp_path.iterdir()) == []
