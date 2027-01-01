@@ -192,6 +192,8 @@ def test_resolves_shapes_that_were_answered_not_supported(
     "url",
     [
         "https://www.tiktok.com/@floareamrcan?_r=1",
+        "https://www.tiktok.com/tiktoklite",
+        "https://www.tiktok.com/tiktoklite/?_r=1",
         "https://vk.ru/album-122802848_236432361",
         "https://fixupx.com/pigstube_",
         "https://www.facebook.com/share/p/18cZyfHoC2/",
@@ -200,6 +202,21 @@ def test_resolves_shapes_that_were_answered_not_supported(
 def test_pages_without_one_video_stay_unsupported(url: str) -> None:
     """Profiles, albums and text posts are still answered «not supported»."""
     assert SourceResolver().resolve(url).source == SourceEnum.UNSUPPORTED
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "TikTok Lite: https://www.tiktok.com/tiktoklite https://vt.tiktok.com/ZS9c687pa/",
+        "https://vt.tiktok.com/ZS9c687pa/ TikTok Lite: https://www.tiktok.com/tiktoklite",
+    ],
+)
+def test_tiktok_lite_invitation_gives_way_to_the_post(text: str) -> None:
+    """The post is downloaded wherever the invitation stands in the text."""
+    resolution = SourceResolver().resolve(text)
+
+    assert resolution.source == SourceEnum.TIKTOK
+    assert resolution.url == "https://vt.tiktok.com/ZS9c687pa/"
 
 
 RUTUBE_PRIVATE = (

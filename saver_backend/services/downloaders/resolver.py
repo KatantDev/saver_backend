@@ -208,6 +208,15 @@ def register_detector() -> Callable[[T], T]:
     return _wrapper
 
 
+# The invitation to TikTok Lite, a page of the app and not a post. It was taken
+# for a short link and answered «private or deleted» (prod 23.11-31.12: 42 times
+# from 26 people).
+TIKTOK_LITE_RE = re.compile(
+    r"^https?://(?:www\.)?tiktok\.com/tiktoklite/?(?:[?#]|$)",
+    re.IGNORECASE,
+)
+
+
 @register_detector()
 class TikTokDetector(Detector):
     """Detector for TikTok."""
@@ -236,7 +245,7 @@ class TikTokDetector(Detector):
     _SHORT_HOSTS = ("vm.tiktok.com", "vt.tiktok.com")
 
     def match(self, url: str) -> Optional[Resolution]:
-        if not self._host_in(url, *self.HOSTS):
+        if not self._host_in(url, *self.HOSTS) or TIKTOK_LITE_RE.match(url):
             return None
         resolution = self._match_regex(url)
         if resolution is None and self._host_in(url, *self._SHORT_HOSTS):
@@ -1347,8 +1356,10 @@ class SourceResolver:
         :param text: Message text to check.
         :return: Resolution if the url is a valid url for the detector, None otherwise.
         """
-        url_match = self._URL_RE.search(text)
-        url = first_link(url_match.group(1)) if url_match else text
+        urls = self._URL_RE.findall(text)
+        # The invitation counts only when there is no other link in the text
+        links = [url for url in urls if not TIKTOK_LITE_RE.match(url)] or urls
+        url = first_link(links[0]) if links else text
         for detector in self._detectors.values():
             res = detector.match(url)
             if res is not None:
