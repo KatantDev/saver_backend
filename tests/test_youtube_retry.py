@@ -344,13 +344,17 @@ async def test_file_lost_on_a_russian_proxy_goes_through_the_next(failure: str) 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("proxies", "tries"),
-    [(["socks5://ru1:1"], 2), ([f"socks5://ru{n}:1" for n in range(5)], 4)],
+    [
+        (["socks5://ru1:1"], 2),
+        ([f"socks5://ru{n}:1" for n in range(5)], 6),
+        ([f"socks5://ru{n}:1" for n in range(8)], 6),
+    ],
 )
 async def test_russian_proxies_for_a_file_are_limited(
     proxies: list[str],
     tries: int,
 ) -> None:
-    """Three Russian proxies at most, fewer when there are no more."""
+    """Five Russian proxies at most, fewer when there are no more."""
     source = _on_russian_proxies([DownloadError(FILE_TIMEOUT)] * 9, proxies)
 
     with (
