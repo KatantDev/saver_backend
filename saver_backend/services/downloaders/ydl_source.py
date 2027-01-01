@@ -83,7 +83,10 @@ MAX_CONNECTION_RETRIES = 2
 # Other Russian proxies tried when the file did not come through the first one.
 # Prod 23-25.12: all 274 downloads lost on the file ended on a single Russian
 # proxy (95 s in the median); 25 of the 87 sent again within an hour came.
-MAX_RU_FILE_RETRIES = 2
+# Prod 31.12: with two more proxies the second one got 41 of 131 files and the
+# third 25 of 87, about 30% each time, and 60 downloads ended with two of the
+# five proxies not tried. Now all five are.
+MAX_RU_FILE_RETRIES = 4
 
 
 def is_file_refusal(error: BaseException) -> bool:
