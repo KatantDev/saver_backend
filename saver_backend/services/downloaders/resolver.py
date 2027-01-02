@@ -1029,9 +1029,10 @@ class GenericYdlDetector(Detector):
     )
     # Prod 07-21.12: 25 links «not supported». Since December the share
     # button's short link leads to one snap of a public story,
-    # /@user/<snap id>; /add/<user>/<snap id> is the same snap.
+    # /@user/<snap id>; /add/<user>/<snap id> is the same snap. Prod 23.12-02.01:
+    # it leads to story.snapchat.com/u/<user>/<snap id> now, 8 more links.
     _STORY_RE: ClassVar[re.Pattern[str]] = re.compile(
-        r"^/(?:@(?P<user>[A-Za-z0-9._-]+)|add/(?P<add_user>[A-Za-z0-9._-]+))"
+        r"^/(?:@(?P<user>[A-Za-z0-9._-]+)|(?:add|u)/(?P<add_user>[A-Za-z0-9._-]+))"
         r"/(?P<code>[A-Za-z0-9_-]{20,})/?$",
     )
     REGEX: ClassVar[dict[str, re.Pattern[str]]] = {

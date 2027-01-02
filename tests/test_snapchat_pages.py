@@ -53,6 +53,7 @@ SPOTLIGHT_PAGE = _ld({"@type": "ProfilePage", "name": "x"}) + _ld(
     [
         f"https://www.snapchat.com/@jack_gentry/{SNAP}?invite_id=5ec53yrV&locale=en-US",
         f"https://www.snapchat.com/add/jack_gentry/{SNAP}?share_id=PxYhrMnN2IM",
+        f"https://story.snapchat.com/u/jack_gentry/{SNAP}?invite_id=8uXo8Rtc&sid=1f7",
     ],
 )
 def test_snap_of_a_story_is_taken(url: str) -> None:
