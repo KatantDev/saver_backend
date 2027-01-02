@@ -75,6 +75,9 @@ CONNECTION_FAILURE_HINTS = (
     "connection refused",
     "connection reset",
     "remote end closed connection",
+    # The route broke the TLS handshake («SSL: UNEXPECTED_EOF_WHILE_READING»).
+    # Prod 31.12-02.01: 9 YouTube menus ended on it, the next proxy was not asked.
+    "eof occurred in violation of protocol",
 )
 # Other proxies tried for one request after such a failure
 MAX_CONNECTION_RETRIES = 2

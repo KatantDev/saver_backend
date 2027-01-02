@@ -48,6 +48,10 @@ TIMEOUT = DownloadError(
     "ERROR: [vk] x: Unable to download webpage: SocksHTTPSConnectionPool: "
     "Read timed out. (read timeout=20.0)",
 )
+TLS_EOF = DownloadError(
+    "ERROR: [youtube] x: Unable to download API page: [SSL: "
+    "UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1081)",
+)
 
 
 def _video(height: int, format_id: str, **extra: Any) -> dict[str, Any]:
@@ -377,11 +381,14 @@ def _plain(proxies: list[str]) -> Any:
 
 
 @pytest.mark.anyio
-async def test_dead_proxy_is_replaced_at_the_menu_stage() -> None:
+@pytest.mark.parametrize("failure", [TIMEOUT, TLS_EOF])
+async def test_dead_proxy_is_replaced_at_the_menu_stage(
+    failure: DownloadError,
+) -> None:
     """A timeout through one proxy no longer ends the request (45 in 3 days)."""
     controller = _plain(["socks5://dead", "socks5://ok"])
     info = {"id": "1", "ext": "mp4", "formats": []}
-    controller._yt_dlp.extract_info = MagicMock(side_effect=[TIMEOUT, info])
+    controller._yt_dlp.extract_info = MagicMock(side_effect=[failure, info])
 
     with patch.object(ydl_source.VideoDTO, "from_yt_dlp", return_value=MagicMock()):
         result = await controller.get_video_info("https://vk.com/video1_1")
@@ -402,7 +409,29 @@ async def test_timeouts_are_retried_a_limited_number_of_times() -> None:
 
     assert controller._yt_dlp.extract_info.call_count == MAX_CONNECTION_RETRIES + 1
     assert is_connection_failure(TIMEOUT)
+    assert is_connection_failure(TLS_EOF)
     assert not is_connection_failure(GEO)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cls", [YouTubeVideoYdlController, YouTubeShortsYdlController])
+async def test_youtube_broken_handshake_goes_to_the_next_proxy(cls: Any) -> None:
+    """Prod 31.12-02.01: 9 menus ended on the proxy that broke TLS."""
+    controller = _youtube(cls, proxy="socks5://a")
+    controller._proxies = ["socks5://b"]
+
+    def set_proxy() -> None:
+        controller._proxy = controller._proxies.pop(0)
+
+    controller._set_proxy = set_proxy
+    info = {"id": "x", "ext": "mp4", "formats": []}
+    controller._yt_dlp.extract_info = MagicMock(side_effect=[TLS_EOF, info])
+
+    with patch.object(ydl_source.VideoDTO, "from_yt_dlp", return_value=MagicMock()):
+        result = await controller.get_video_info("https://youtu.be/x")
+
+    assert result is not None
+    assert controller._proxy == "socks5://b"
 
 
 @pytest.mark.anyio
