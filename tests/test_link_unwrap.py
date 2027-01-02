@@ -5,7 +5,9 @@ import httpx
 import pytest
 from aiogram.types import Chat, Message, Update
 
+from saver_backend.entities.enums import SourceEnum
 from saver_backend.services import link_unwrap
+from saver_backend.services.downloaders.resolver import SourceResolver
 from saver_backend.services.link_unwrap import unwrap, wrapped_link
 from saver_backend.telegram_bot.middlewares import link_unwrap as middleware_module
 from saver_backend.telegram_bot.middlewares.link_unwrap import LinkUnwrapMiddleware
@@ -19,6 +21,8 @@ GOOGLE_RESULT = (
     "https://www.google.com/url?opi=89978449"
     "&q=https://www.youtube.com/watch%3Fv%3DLT9kzvUfvsk&sa=U"
 )
+
+REDDIT_SHARE = "https://www.reddit.com/r/Ethiopia/s/tHKVUGAkBh"
 
 
 @pytest.mark.parametrize(
@@ -50,6 +54,8 @@ GOOGLE_RESULT = (
             "https://on.soundcloud.com/YICJVaoTTUeAwZYnH4",
             "https://on.soundcloud.com/YICJVaoTTUeAwZYnH4",
         ),
+        (REDDIT_SHARE, REDDIT_SHARE),
+        ("https://www.reddit.com/r/Ethiopia/comments/1yud6qb/title/", None),
         # fb.watch sends servers and proxies to the login page (prod 03.12)
         ("https://fb.watch/LgO8YCyBJF/?mibextid=Nif5oz", None),
         ("https://www.instagram.com/reel/DgaLHCcNdvB/", None),
@@ -250,6 +256,21 @@ async def test_snapchat_short_link_goes_through_its_own_hops() -> None:
         )
 
     assert len(asked) == 2
+
+
+@pytest.mark.anyio
+async def test_reddit_share_link_leads_to_the_post() -> None:
+    """The bot takes /comments/ links only; the share button gives /s/<code>."""
+    post = "https://www.reddit.com/r/Ethiopia/comments/1yud6qb/title/?share_id=yz"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(301, headers={"location": post})
+
+    with patch.object(link_unwrap.httpx, "AsyncClient", _mock_client(handler)):
+        assert await unwrap(REDDIT_SHARE) == post
+
+    resolution = SourceResolver().resolve(post)
+    assert resolution.source == SourceEnum.REDDIT_YDL
 
 
 @pytest.mark.anyio

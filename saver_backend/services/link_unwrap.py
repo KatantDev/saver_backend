@@ -59,10 +59,18 @@ SNAPCHAT_SHORT_RE = re.compile(
     r"^https?://(?:www\.)?snapchat\.com(?::443)?/t/[A-Za-z0-9_-]+",
     re.IGNORECASE,
 )
+# The share button of the Reddit app: reddit.com/r/<name>/s/<code>, a redirect to
+# the post. Prod 03.12-02.01: 17 such links (13 people) were «not supported».
+REDDIT_SHARE_RE = re.compile(
+    r"^https?://(?:www\.|old\.|m\.)?reddit\.com/(?:r|u|user)/[^/?#\s]+/s/[A-Za-z0-9]+",
+    re.IGNORECASE,
+)
 # The share button of SoundCloud: on.soundcloud.com/<code>
 ON_SOUNDCLOUD_RE = re.compile(
     r"^https?://on\.soundcloud\.com/[A-Za-z0-9]+", re.IGNORECASE
 )
+# Short links that answer with a plain redirect to the video
+SHORT_LINKS = (R2BE_RE, SNAPCHAT_SHORT_RE, ON_SOUNDCLOUD_RE, REDDIT_SHARE_RE)
 # A Google search result: google.com/url?q=<link> or ?url=<link>
 GOOGLE_URL_RE = re.compile(
     r"^https?://(?:www\.)?google\.[a-z.]+/url\?\S+",
@@ -105,11 +113,9 @@ def wrapped_link(text: str) -> str | None:
             YANDEX_VIDEO_RE,
             SHARE_GOOGLE_RE,
             INSTAGRAM_SHARE_RE,
-            R2BE_RE,
             GOOGLE_URL_RE,
             AWAY_RE,
-            SNAPCHAT_SHORT_RE,
-            ON_SOUNDCLOUD_RE,
+            *SHORT_LINKS,
         )
     ):
         return url
@@ -277,18 +283,13 @@ async def unwrap(url: str) -> str | None:
         target = await _share_google_target(url)
     elif INSTAGRAM_SHARE_RE.match(url):
         target = await _instagram_share_target(url)
-    elif R2BE_RE.match(url):
-        target = await _redirect_target(url, R2BE_RE)
-    elif SNAPCHAT_SHORT_RE.match(url):
-        target = await _redirect_target(url, SNAPCHAT_SHORT_RE)
-    elif ON_SOUNDCLOUD_RE.match(url):
-        target = await _redirect_target(url, ON_SOUNDCLOUD_RE)
     elif GOOGLE_URL_RE.match(url):
         target = _parameter_target(url, ("q", "url"))
     elif AWAY_RE.match(url):
         target = _parameter_target(url, ("u", "to"))
     else:
-        return None
+        short = next((link for link in SHORT_LINKS if link.match(url)), None)
+        target = await _redirect_target(url, short) if short else None
     if not target or not target.lower().startswith(("http://", "https://")):
         return None
     return target
